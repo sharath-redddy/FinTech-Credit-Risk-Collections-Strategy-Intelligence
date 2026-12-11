@@ -42,7 +42,7 @@ Monitor exposure-weighted PAR and loss concentrations; prioritize overdue eligib
 
 ## Power BI Dashboard
 
-The original five-page Power BI report is preserved in the local project bundle. Its updated CSV connections, DAX and interactive behavior must be verified in Power BI Desktop. The PBIX is ignored except for the explicitly permitted report path below; permission to track it does not certify refresh or publication. See [refresh guide](docs/checkpoint5_dashboard_warehouse.md).
+The updated five-page [Power BI report](powerbi/CrediSphere_Credit_Risk_Dashboard.pbix) is published in this repository. Its screenshots show the revised report labels; independent DAX and refresh verification is not established by static images. See [refresh guide](docs/checkpoint5_dashboard_warehouse.md).
 
 Open the dashboard here:
 
@@ -55,6 +55,30 @@ Open the dashboard here:
 3. Default Risk & Expected Credit Loss
 4. Collections Strategy Control Tower
 5. Credit Policy Simulator & Responsible Lending
+
+### Dashboard previews
+
+All screenshots show the synthetic CrediSphere portfolio. The reporting cutoff is June 30, 2026.
+
+#### 1. Executive Credit Risk Command Center
+![Executive dashboard](docs/images/executive-command-center.png)
+
+<details>
+<summary>View the remaining four Power BI pages</summary>
+
+#### 2. Delinquency & Roll-Rate Intelligence
+![Delinquency dashboard](docs/images/delinquency-roll-rate.png)
+
+#### 3. Default Risk & Expected Credit Loss
+![Default risk dashboard](docs/images/default-risk-ecl.png)
+
+#### 4. Collections Strategy Control Tower
+![Collections dashboard](docs/images/collections-control-tower.png)
+
+#### 5. Credit Policy Simulator & Responsible Lending
+![Policy dashboard](docs/images/credit-policy-simulator.png)
+
+</details>
 
 ### Dashboard Capabilities
 
@@ -70,9 +94,9 @@ The Power BI dashboard includes:
 - Collections priority work queue
 - Recommended collections action analysis
 - Credit policy scenario comparison
-- Approval rate versus default rate trade-off visual
+- Approval rate versus uncalibrated scenario risk proxy trade-off visual
 - Projected revenue versus expected credit loss comparison
-- Responsible lending metrics and global collections channel summaries for governance context
+- Responsible lending guidance; detailed fairness and channel summaries are available in Streamlit
 
 * * *
 
@@ -99,7 +123,7 @@ Synthetic reporting cutoff: June 30, 2026. The following reference results were 
 | Raw quality checks | 91 PASS, 6 WARN, 0 FAIL |
 | Automated tests / warehouse input contracts | 26 passed / 19 validated |
 
-The six raw warnings reflect intentional duplicates and missing fields. Cleaned-data checks reported zero problematic NULLs. Final clean-checkout execution and external dashboard reconciliation must still be confirmed. See [verification record](docs/verification_record.md).
+The six raw warnings reflect intentional duplicates and missing fields. Cleaned-data checks reported zero problematic NULLs. Clean-checkout execution subsequently passed in GitHub Actions; latest external warehouse reconciliation remains pending. See [verification record](docs/verification_record.md).
 
 ## What This Project Demonstrates
 
@@ -246,7 +270,11 @@ Each of eight policies approves all applicants passing its credit score, DTI and
 
 ## BigQuery Warehouse Design
 
-The project includes SQL scripts for a BigQuery-style warehouse.
+The project includes SQL scripts for a BigQuery warehouse.
+
+![Historical BigQuery query execution](docs/images/bigquery-historical-query.webp)
+
+Historical execution evidence: the screenshot shows a successful portfolio KPI query and the four warehouse datasets. It does not establish reconciliation after the latest regeneration.
 
 ### BigQuery Layers
 
@@ -280,6 +308,10 @@ Upload command format:
 ## Streamlit Strategy Assistant
 
 The Streamlit app provides an interactive credit risk strategy assistant.
+
+![Streamlit overview](docs/images/streamlit-overview.png)
+
+The project owner confirmed that all tabs and filters work after local data regeneration.
 
 Run it with:
 
@@ -400,11 +432,13 @@ Commit source, SQL, tests, dependency requirements and documentation. Generated 
 
 **Clean-checkout verification passed:** [GitHub Actions run #3](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48800807216) on commit `17c9101` completed the full Python pipeline and acceptance tests. The owner subsequently reported successful Streamlit tab/filter checks and published an updated Power BI report in commit `27837cb`. The screenshots demonstrate rendered pages; DAX calculations and latest cloud reconciliation are not independently certified.
 
-The target-label correction, retrospective score terminology and associated fairness/test changes require fresh pipeline execution. Historical metrics above are not new acceptance evidence. CI is configured to regenerate local outputs from checkout; cloud execution and Desktop refresh are separate checks.
+The target-label correction, retrospective score terminology and associated fairness/test changes passed clean-checkout execution in CI. Historical metrics above are not new acceptance evidence. CI is configured to regenerate local outputs from checkout; cloud execution and Desktop refresh are separate checks.
 
 - Checkpoints 2–4: local execution and integration tests verified.
 - Checkpoint 5: 26 tests and 19 warehouse inputs verified; Streamlit startup and headline KPIs verified.
 - Final integration: clean-checkout acceptance passed on commit 17c9101; updated PBIX is published and Streamlit interactions are owner-verified. Latest BigQuery reconciliation and independent Power BI measure review remain outstanding.
+
+The updated Power BI commit `27837cb` also passed [GitHub Actions run #4](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48806685835). Seven screenshots were published in commit `d268c0d`.
 
 ## Responsible Lending Note
 
