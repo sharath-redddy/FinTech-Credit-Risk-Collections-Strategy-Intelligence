@@ -14,3 +14,18 @@ models/
 *.pbit
 .DS_Store
 Thumbs.db
+
+.pytest_cache/
+requirements-baseline.txt
+*.log
+
+# Local credentials and temporary files
+.streamlit/secrets.toml
+application_default_credentials.json
+*service-account*.json
+checkpoint*-original-sha256.json
+Explanation.txt
+*.zip
+
+# Final Power BI report
+!powerbi/CrediSphere_Credit_Risk_Dashboard.pbix

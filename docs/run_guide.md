@@ -1,31 +1,18 @@
-﻿# Run Guide
-## 1. Create Virtual Environment
+# Reproduce and verify locally
+
+From a fresh checkout using Python 3.13.14:
+
+```powershell
 python -m venv .venv
-## 2. Activate Virtual Environment
-PowerShell:
 .\.venv\Scripts\Activate.ps1
-If scripts are blocked:
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-## 3. Install Requirements
-pip install -r requirements.txt
-## 4. Run Full Pipeline
+python -m pip install -r requirements.txt
+python -m pip check
 python -m src.pipeline.run_full_pipeline
-## 5. Key Local Outputs
-Generated raw data:
-data/raw
-Cleaned data:
-data/processed
-Analytics marts:
-data/marts
-Reports:
-outputs/reports
-Model:
-models/default_risk_model.pkl
-## 6. BigQuery Upload
-Use this only after Google Cloud authentication is configured:
-python -m src.warehouse.load_processed_data_to_bigquery --project-id YOUR_GCP_PROJECT_ID --location US
-## 7. Streamlit App
-Run after the marts are generated:
-streamlit run streamlit_app/app.py
-## 8. Power BI
-Power BI dashboard should be built separately using the final marts from data/marts.
+python -m streamlit run streamlit_app/app.py
+```
+
+The pipeline overwrites generated artifacts and trains the model. Use an isolated verification copy to protect existing reference outputs. `python -m src.pipeline.final_project_health_check` verifies current outputs without retraining. Use `python -m src.warehouse.load_processed_data_to_bigquery --validate-only` for local-only warehouse checks. The final acceptance JSON does not certify live BigQuery or Power BI. See [external verification](checkpoint5_dashboard_warehouse.md). Direct dependencies are pinned to the Windows installation; the full transitive baseline can be captured with `python -m pip freeze`. Fresh install and clean pipeline execution still need local confirmation.
+
+## Power BI and GitHub
+
+Preserve the original report. Make a copy, update CSV paths, replace DAX and check all five pages against executive KPIs. Save the refreshed copy separately. For GitHub, clone the existing repository into a new directory and transfer reviewed source files, then inspect git status and diff. Never force-push or copy credentials, virtual environments or generated data/model outputs. Publish an explicitly reviewed PBIX separately if desired.

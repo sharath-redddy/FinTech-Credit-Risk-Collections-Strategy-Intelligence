@@ -1,32 +1,3 @@
-﻿# Responsible Lending Notes
-## Purpose
-This document explains how responsible lending and fairness checks should be interpreted in this project.
-## Important Disclaimer
-This project uses synthetic data only.
-Any fairness or disparity finding is not evidence of real-world discrimination or bias.
-## Sensitive Attribute Handling
-Gender is included only for cautious fairness monitoring.
-It should not be used as a direct approval rule.
-## Recommended Monitoring
-Responsible lending checks may compare:
-- Approval rate by group
-- Default rate by group
-- Average approved amount by group
-- Average interest rate by group
-- Risk-band distribution by group
-## Proper Interpretation
-A difference between groups should be treated as a monitoring signal, not a final conclusion.
-Any real-world fairness analysis would require:
-- Legal review
-- Domain review
-- Data quality review
-- Policy review
-- Statistical testing
-- Governance approval
-## Governance Recommendations
-- Document all policy thresholds.
-- Review approval and rejection outcomes regularly.
-- Avoid direct use of sensitive attributes in decision rules.
-- Monitor model drift.
-- Review adverse impact signals.
-- Keep human oversight for high-impact lending decisions.
+# Responsible lending
+
+The fairness mart reports approval rates by gender among all applications, six-month observed defaults among mature originated loans, nominal Wilson 95% intervals, mean approved amount/interest and mature out-of-fold PD. Group sample sizes are shown. Intervals do not adjust for repeat borrowers; no inference of real-world discrimination or legal compliance is supported. Gender is not a direct approval or model feature. Static synthetic attributes may still encode correlations. Real deployment would require independent data, governance, legal review, monitoring and human oversight. See [checkpoint 4](checkpoint4_business_strategy.md).

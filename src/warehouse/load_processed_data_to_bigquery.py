@@ -1,81 +1,55 @@
-﻿import argparse
+"""Publish validated CSV contracts; no cloud calls during local preflight."""
+import argparse, json, re
 from pathlib import Path
-from google.cloud import bigquery
-from src.config import PROCESSED_DATA_DIR
-DATASET_NAME = "credit_risk_raw"
-TABLE_FILES = {
-    "customers_clean": "customers_clean.csv",
-    "loan_applications_clean": "loan_applications_clean.csv",
-    "loans_clean": "loans_clean.csv",
-    "repayment_transactions_clean": "repayment_transactions_clean.csv",
-    "delinquency_snapshots_clean": "delinquency_snapshots_clean.csv",
-    "collections_actions_clean": "collections_actions_clean.csv",
-    "credit_policy_simulations_clean": "credit_policy_simulations_clean.csv",
-    "daily_portfolio_metrics_clean": "daily_portfolio_metrics_clean.csv",
-}
-def create_dataset_if_not_exists(client: bigquery.Client, project_id: str, location: str) -> None:
-    dataset_id = f"{project_id}.{DATASET_NAME}"
-    dataset = bigquery.Dataset(dataset_id)
-    dataset.location = location
-    dataset.description = "Raw clean CSV uploads for CrediSphere credit risk analytics project"
-    client.create_dataset(dataset, exists_ok=True)
-    print(f"Dataset ready: {dataset_id}")
-def load_csv_to_bigquery(
-    client: bigquery.Client,
-    project_id: str,
-    table_name: str,
-    csv_path: Path,
-) -> None:
-    table_id = f"{project_id}.{DATASET_NAME}.{table_name}"
-    job_config = bigquery.LoadJobConfig(
-        source_format=bigquery.SourceFormat.CSV,
-        skip_leading_rows=1,
-        autodetect=True,
-        write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
-    )
-    with csv_path.open("rb") as source_file:
-        load_job = client.load_table_from_file(
-            source_file,
-            table_id,
-            job_config=job_config,
-        )
-    load_job.result()
-    table = client.get_table(table_id)
-    print(f"Loaded {table.num_rows:,} rows into {table_id}")
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Upload processed CrediSphere CSV files to BigQuery."
-    )
-    parser.add_argument(
-        "--project-id",
-        required=True,
-        help="Google Cloud project ID",
-    )
-    parser.add_argument(
-        "--location",
-        default="US",
-        help="BigQuery dataset location. Default: US",
-    )
-    args = parser.parse_args()
-    client = bigquery.Client(project=args.project_id)
-    create_dataset_if_not_exists(
-        client=client,
-        project_id=args.project_id,
-        location=args.location,
-    )
-    for table_name, file_name in TABLE_FILES.items():
-        csv_path = PROCESSED_DATA_DIR / file_name
-        if not csv_path.exists():
-            raise FileNotFoundError(
-                f"Missing processed file: {csv_path}. Run the cleaning step first."
-            )
-        load_csv_to_bigquery(
-            client=client,
-            project_id=args.project_id,
-            table_name=table_name,
-            csv_path=csv_path,
-        )
-    print("")
-    print("All processed datasets uploaded to BigQuery successfully.")
-if __name__ == "__main__":
-    main()
+import pandas as pd
+import numpy as np
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMAS = json.loads(Path(__file__).with_name("warehouse_schema.json").read_text())
+def preflight(root=ROOT):
+    results = {}
+    for name, spec in SCHEMAS.items():
+        path = root / "data" / spec["folder"] / (name + ".csv")
+        df = pd.read_csv(path, dtype=str, keep_default_na=False)
+        if list(df.columns) != [c for c,t in spec["fields"]] or df.empty:
+            raise ValueError(f"Missing rows or schema mismatch: {path}")
+        for c,t in spec["fields"]:
+            v = df.loc[df[c].ne(""),c]
+            if t in ("INT64", "FLOAT64"):
+                n = pd.to_numeric(v, errors="raise")
+                if not np.isfinite(n).all() or (t == "INT64" and not np.equal(n, np.floor(n)).all()):
+                    raise ValueError(f"Invalid numeric values: {name}.{c}")
+            elif t == "DATE":
+                pd.to_datetime(v, format="%Y-%m-%d", errors="raise")
+        results[name] = len(df)
+    return results
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--project-id");p.add_argument("--location",default="US");p.add_argument("--replace",action="store_true");p.add_argument("--validate-only",action="store_true");p.add_argument("--execute-sql",action="store_true")
+    a=p.parse_args(); counts=preflight();print(json.dumps(counts,indent=2))
+    if a.validate_only: return
+    if not a.project_id or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]",a.project_id): p.error("Valid --project-id required")
+    if not re.fullmatch(r"[A-Za-z0-9-]+",a.location): p.error("Invalid location")
+    from google.cloud import bigquery
+    client=bigquery.Client(project=a.project_id,location=a.location)
+    for dataset in ("credit_risk_raw", "credit_risk_staging", "credit_risk_clean", "credit_risk_marts"):
+        d=bigquery.Dataset(f"{a.project_id}.{dataset}");d.location=a.location
+        existing=client.create_dataset(d,exists_ok=True)
+        if existing.location.lower()!=a.location.lower(): raise ValueError("Dataset location mismatch")
+    for name,spec in SCHEMAS.items():
+        path=ROOT/"data"/spec["folder"]/(name+".csv")
+        table=f"{a.project_id}.credit_risk_raw.{name}"
+        # Convert integral CSV representations (e.g. 1.0) to canonical integers.
+        df=pd.read_csv(path,dtype=str,keep_default_na=False)
+        for c,t in spec["fields"]:
+            if t=="INT64": df[c]=df[c].map(lambda x: str(int(float(x))) if x else "")
+        import io
+        payload=io.BytesIO(df.to_csv(index=False).encode("utf-8"))
+        config=bigquery.LoadJobConfig(schema=[bigquery.SchemaField(c,t) for c,t in spec["fields"]],skip_leading_rows=1,source_format="CSV",write_disposition="WRITE_TRUNCATE" if a.replace else "WRITE_EMPTY",allow_quoted_newlines=True)
+        client.load_table_from_file(payload,table,job_config=config,location=a.location).result()
+        if client.get_table(table).num_rows!=counts[name]: raise RuntimeError(f"Row count mismatch: {table}")
+        print("Loaded",table,counts[name])
+    if a.execute_sql:
+        for path in sorted((ROOT/"sql").glob("*/*.sql")):
+            sql=path.read_text(encoding="utf-8-sig").replace("YOUR_GCP_PROJECT_ID",a.project_id).replace("YOUR_BQ_LOCATION",a.location)
+            client.query(sql,location=a.location).result();print("Executed",path.name)
+if __name__=="__main__":main()

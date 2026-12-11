@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 from src.config import (
     CUSTOMERS_FILE,
@@ -56,7 +56,10 @@ def clean_loans(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     df["disbursement_date"] = pd.to_datetime(df["disbursement_date"])
     df["closure_date"] = pd.to_datetime(df["closure_date"], errors="coerce")
     missing_closed = (df["loan_status"] == "Closed") & (df["closure_date"].isna())
-    df.loc[missing_closed, "closure_date"] = df.loc[missing_closed, "disbursement_date"] + pd.to_timedelta(df.loc[missing_closed, "tenure_months"] * 30, unit="D")
+    if missing_closed.any():
+        raise ValueError("Closed loans require actual closure dates")
+    for col in ["default_date", "write_off_date"]:
+        df[col] = pd.to_datetime(df[col], errors="raise").dt.date
     df["disbursement_date"] = df["disbursement_date"].dt.date
     df["closure_date"] = df["closure_date"].dt.date
     df["principal_amount"] = df["principal_amount"].clip(lower=1000, upper=1200000).round(2)
@@ -67,6 +70,7 @@ def clean_loans(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     df["days_past_due"] = df["days_past_due"].clip(lower=0, upper=720).astype(int)
     df["default_flag"] = df["default_flag"].astype(int)
     df["write_off_flag"] = df["write_off_flag"].astype(int)
+    df = df.drop(columns=["simulated_stop_installment", "simulated_writeoff", "simulated_regional_stress"], errors="ignore")
     report.append(["loans", before_rows, len(df), before_rows - len(df), int(df.isna().sum().sum())])
     return df, report
 def clean_repayments(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:

@@ -1,6 +1,8 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
-from src.config import PROCESSED_DATA_DIR, PROJECT_ROOT
+from src.config import PROCESSED_DATA_DIR, PROJECT_ROOT, END_DATE
+from src.analytics.risk_definitions import LGD, exposure_par, eligible_exposure
+from src.data_generation.generate_delinquency_snapshots import get_bucket
 MARTS_DIR = PROJECT_ROOT / "data" / "marts"
 MART_SUMMARY_FILE = PROJECT_ROOT / "outputs" / "reports" / "analytics_mart_summary.csv"
 def bucket_income(income: float) -> str:
@@ -14,19 +16,7 @@ def bucket_income(income: float) -> str:
         return "Affluent"
     return "High Income"
 def dpd_bucket(days_past_due: int, default_flag: int, write_off_flag: int) -> str:
-    if write_off_flag == 1:
-        return "Write-off"
-    if default_flag == 1:
-        return "Default"
-    if days_past_due >= 90:
-        return "90+ DPD"
-    if days_past_due >= 60:
-        return "61-90 DPD"
-    if days_past_due >= 30:
-        return "31-60 DPD"
-    if days_past_due > 0:
-        return "1-30 DPD"
-    return "Current"
+    return get_bucket(days_past_due, default_flag, write_off_flag)
 def pd_proxy(row: pd.Series) -> float:
     risk_band_pd = {
         "Low": 0.035,
@@ -64,6 +54,8 @@ def pd_proxy(row: pd.Series) -> float:
         base = max(base, 0.38)
     elif row["days_past_due"] >= 30:
         base = max(base, 0.24)
+    if row["default_flag"] == 1:
+        return 1.0
     return round(float(max(0.01, min(base, 0.85))), 4)
 def risk_priority_band(score: float) -> str:
     if score >= 80:
@@ -74,11 +66,17 @@ def risk_priority_band(score: float) -> str:
         return "Medium Priority"
     return "Low Priority"
 def create_loan_risk_mart(customers, apps, loans, repayments, snapshots):
+    snapshots = snapshots.copy()
+    snapshots["snapshot_date"] = pd.to_datetime(snapshots["snapshot_date"])
+    snapshots = snapshots[snapshots.snapshot_date <= pd.Timestamp(END_DATE)]
+    if snapshots.duplicated(["loan_id", "snapshot_date"]).any():
+        raise ValueError("Duplicate loan snapshots")
     latest_snapshots = (
         snapshots.sort_values(["loan_id", "snapshot_date"])
         .groupby("loan_id", as_index=False)
         .tail(1)
     )
+    repayments = repayments[pd.to_datetime(repayments.due_date) <= pd.Timestamp(END_DATE)].copy()
     repayment_features = repayments.groupby("loan_id").agg(
         total_due_amount=("due_amount", "sum"),
         total_paid_amount=("paid_amount", "sum"),
@@ -94,10 +92,12 @@ def create_loan_risk_mart(customers, apps, loans, repayments, snapshots):
         on=["application_id", "customer_id"],
         how="left",
         suffixes=("", "_application"),
+        validate="one_to_one",
     ).merge(
         customers,
         on="customer_id",
         how="left",
+        validate="many_to_one",
     ).merge(
         latest_snapshots[
             [
@@ -107,26 +107,45 @@ def create_loan_risk_mart(customers, apps, loans, repayments, snapshots):
                 "delinquency_bucket",
                 "roll_rate_stage",
                 "collection_status",
+                "days_past_due", "default_flag", "write_off_flag",
             ]
         ],
         on="loan_id",
         how="left",
+        validate="one_to_one",
+        suffixes=("", "_snapshot"),
     ).merge(
         repayment_features,
         on="loan_id",
         how="left",
+        validate="one_to_one",
     )
+    if mart.snapshot_date.isna().any() or mart.monthly_income.isna().any() or mart.risk_band.isna().any():
+        raise ValueError("Missing snapshot, customer or application")
+    if not mart.loc[mart.loan_status.ne("Closed"),"snapshot_date"].eq(pd.Timestamp(END_DATE)).all():
+        raise ValueError("Missing cutoff snapshot for nonclosed loan")
+    for col in ["days_past_due", "default_flag", "write_off_flag"]:
+        if not mart[col].eq(mart[col+"_snapshot"]).all():
+            raise ValueError(f"Loan/snapshot mismatch: {col}")
+        mart[col] = mart[col+"_snapshot"]
+    if not np.allclose(mart.current_outstanding, mart.outstanding_balance, atol=.01, rtol=0):
+        raise ValueError("Loan/snapshot balance mismatch")
+    mart["current_outstanding"] = mart.outstanding_balance
+    if not mart.delinquency_bucket.eq(mart.apply(lambda r: dpd_bucket(r.days_past_due,r.default_flag,r.write_off_flag),axis=1)).all():
+        raise ValueError("Invalid snapshot bucket")
+    mart["as_of_date"] = END_DATE
     mart["income_band"] = mart["monthly_income"].apply(bucket_income)
     mart["loan_to_income_ratio"] = mart["principal_amount"] / mart["monthly_income"].clip(lower=1)
+    for col in ["total_due_amount","total_paid_amount","missed_payment_count","partial_payment_count","late_payment_count","avg_days_late","max_days_late"]:
+        mart[col] = mart[col].fillna(0)
     mart["repayment_completion_rate"] = mart["total_paid_amount"] / mart["total_due_amount"].replace(0, np.nan)
     mart["repayment_completion_rate"] = mart["repayment_completion_rate"].fillna(0).clip(0, 1.5).round(4)
     mart["pd_score"] = mart.apply(pd_proxy, axis=1)
-    mart["lgd"] = np.where(
-        mart["write_off_flag"] == 1,
-        0.85,
-        np.where(mart["default_flag"] == 1, 0.68, np.where(mart["days_past_due"] >= 60, 0.58, 0.45)),
-    )
-    mart["ead"] = mart["current_outstanding"].clip(lower=0)
+    mart["behavioral_risk_proxy"] = mart["pd_score"]
+    mart["lgd"] = LGD
+    mart["ead"] = eligible_exposure(mart)
+    mart["realized_principal_write_off"] = mart.current_outstanding.where(mart.write_off_flag.eq(1),0)
+    mart["ecl_definition"] = "illustrative_behavioral_proxy_not_calibrated_pd"
     mart["expected_credit_loss"] = (mart["pd_score"] * mart["lgd"] * mart["ead"]).round(2)
     mart["par30_flag"] = (mart["days_past_due"] >= 30).astype(int)
     mart["par60_flag"] = (mart["days_past_due"] >= 60).astype(int)
@@ -136,7 +155,7 @@ def create_loan_risk_mart(customers, apps, loans, repayments, snapshots):
         + mart["par30_flag"] * 12
         + mart["par60_flag"] * 12
         + mart["par90_flag"] * 16
-        + (mart["current_outstanding"] / mart["current_outstanding"].max()) * 15
+        + (mart["current_outstanding"] / max(mart["current_outstanding"].max(), 1)) * 15
     ).round(2)
     mart["risk_priority_band"] = mart["risk_priority_score"].apply(risk_priority_band)
     final_cols = [
@@ -152,10 +171,11 @@ def create_loan_risk_mart(customers, apps, loans, repayments, snapshots):
         "missed_payment_count", "partial_payment_count", "late_payment_count",
         "avg_days_late", "max_days_late", "pd_score", "lgd", "ead",
         "expected_credit_loss", "par30_flag", "par60_flag", "par90_flag",
-        "risk_priority_score", "risk_priority_band"
+        "risk_priority_score", "risk_priority_band", "snapshot_date", "as_of_date", "behavioral_risk_proxy", "realized_principal_write_off", "ecl_definition"
     ]
     return mart[final_cols].copy()
 def create_collections_work_queue(loan_risk_mart, collections):
+    collections = collections[pd.to_datetime(collections.action_date) <= pd.Timestamp(END_DATE)]
     collection_features = collections.groupby("loan_id").agg(
         total_contact_attempts=("action_id", "count"),
         total_recovered_amount=("recovered_amount", "sum"),
@@ -173,19 +193,12 @@ def create_collections_work_queue(loan_risk_mart, collections):
         & (queue["days_past_due"] > 0)
         & (queue["write_off_flag"] == 0)
     ].copy()
-    queue["expected_recoverable_value"] = (
-        queue["current_outstanding"]
-        * (1 - queue["lgd"])
-        * (1 + queue["promise_to_pay_count"].clip(0, 3) * 0.06)
-    ).round(2)
-    queue["collections_priority_score"] = (
-        queue["risk_priority_score"] * 0.45
-        + queue["days_past_due"].clip(0, 180) / 180 * 25
-        + queue["current_outstanding"] / queue["current_outstanding"].max() * 20
-        - queue["total_contact_attempts"].clip(0, 10) * 1.2
-        + queue["promise_to_pay_count"].clip(0, 5) * 2
-    ).round(2)
+    from src.analytics.collections_policy_fairness import priority_score
+    queue["expected_recoverable_value"] = (queue.current_outstanding * (1 - queue.lgd)).clip(lower=0, upper=queue.current_outstanding).round(2)
+    queue["collections_priority_score"] = priority_score(queue)
     def next_action(row):
+        if row["default_flag"] == 1:
+            return "Settlement / hardship review"
         if row["days_past_due"] <= 30:
             return "Digital reminder + payment link"
         if row["days_past_due"] <= 60:
@@ -196,7 +209,7 @@ def create_collections_work_queue(loan_risk_mart, collections):
             return "Settlement offer / legal review"
         return "Senior collections review"
     queue["recommended_next_action"] = queue.apply(next_action, axis=1)
-    queue = queue.sort_values("collections_priority_score", ascending=False)
+    queue = queue.sort_values(["collections_priority_score", "loan_id"], ascending=[False, True])
     return queue
 def create_roll_rate_mart(snapshots):
     s = snapshots.copy()
@@ -205,6 +218,7 @@ def create_roll_rate_mart(snapshots):
     s["previous_bucket"] = s.groupby("loan_id")["delinquency_bucket"].shift(1)
     s["previous_snapshot_date"] = s.groupby("loan_id")["snapshot_date"].shift(1)
     transitions = s.dropna(subset=["previous_bucket"]).copy()
+    transitions = transitions[transitions.snapshot_date.dt.is_month_end & transitions.previous_snapshot_date.dt.is_month_end & ((transitions.snapshot_date.dt.year*12+transitions.snapshot_date.dt.month)-(transitions.previous_snapshot_date.dt.year*12+transitions.previous_snapshot_date.dt.month)).eq(1)].copy()
     transitions["snapshot_month"] = transitions["snapshot_date"].dt.to_period("M").astype(str)
     roll = transitions.groupby(
         ["snapshot_month", "previous_bucket", "delinquency_bucket"]
@@ -213,36 +227,36 @@ def create_roll_rate_mart(snapshots):
         outstanding_balance=("outstanding_balance", "sum"),
     ).reset_index()
     previous_totals = roll.groupby(["snapshot_month", "previous_bucket"])["transition_count"].transform("sum")
-    roll["roll_rate"] = (roll["transition_count"] / previous_totals).round(4)
+    roll["transition_eligible_count"] = previous_totals
+    roll["roll_rate"] = roll["transition_count"] / previous_totals
+    order = {"Current":0,"1-30 DPD":1,"31-60 DPD":2,"61-90 DPD":3,"90+ DPD":4,"Default":5,"Write-off":6}
+    delta = roll.delinquency_bucket.map(order)-roll.previous_bucket.map(order)
+    roll["transition_type"] = np.select([delta.gt(0),delta.lt(0)], ["Forward", "Cure or improvement"],default="Unchanged")
     return roll
 def create_vintage_mart(loans, snapshots):
-    base = snapshots.merge(
-        loans[["loan_id", "disbursement_date", "principal_amount"]],
-        on="loan_id",
-        how="left",
-    )
-    base["snapshot_date"] = pd.to_datetime(base["snapshot_date"])
-    base["disbursement_date"] = pd.to_datetime(base["disbursement_date"])
-    base["origination_month"] = base["disbursement_date"].dt.to_period("M").astype(str)
-    base["months_on_book"] = (
-        (base["snapshot_date"].dt.year - base["disbursement_date"].dt.year) * 12
-        + (base["snapshot_date"].dt.month - base["disbursement_date"].dt.month)
-    )
-    base = base[base["months_on_book"] >= 0].copy()
-    base["dpd30_flag"] = (base["days_past_due"] >= 30).astype(int)
-    base["dpd60_flag"] = (base["days_past_due"] >= 60).astype(int)
-    base["dpd90_flag"] = (base["days_past_due"] >= 90).astype(int)
-    vintage = base.groupby(["origination_month", "months_on_book"]).agg(
-        loans_observed=("loan_id", "nunique"),
-        outstanding_balance=("outstanding_balance", "sum"),
-        dpd30_loans=("dpd30_flag", "sum"),
-        dpd60_loans=("dpd60_flag", "sum"),
-        dpd90_loans=("dpd90_flag", "sum"),
-    ).reset_index()
-    vintage["dpd30_rate"] = (vintage["dpd30_loans"] / vintage["loans_observed"]).round(4)
-    vintage["dpd60_rate"] = (vintage["dpd60_loans"] / vintage["loans_observed"]).round(4)
-    vintage["dpd90_rate"] = (vintage["dpd90_loans"] / vintage["loans_observed"]).round(4)
-    return vintage
+    # Fixed original cohort, evaluated at calendar month ends (MOB 0 = origination month).
+    l = loans.copy()
+    l["origination_month"] = pd.to_datetime(l.disbursement_date).dt.to_period("M")
+    l["default_date"] = pd.to_datetime(l.default_date, errors="coerce")
+    ss = snapshots.copy()
+    ss["snapshot_date"] = pd.to_datetime(ss.snapshot_date)
+    ss = ss[ss.snapshot_date.dt.is_month_end].merge(l[["loan_id","origination_month"]],on="loan_id",validate="many_to_one")
+    ss["report_month"] = ss.snapshot_date.dt.to_period("M")
+    rows = []
+    for cohort, group in l.groupby("origination_month"):
+        for month in pd.period_range(cohort, pd.Period(END_DATE, freq="M"), freq="M"):
+            end = month.end_time.normalize()
+            if end > pd.Timestamp(END_DATE): continue
+            observed = ss[(ss.origination_month==cohort)&(ss.report_month==month)]
+            n = len(group)
+            count = int(group.default_date.le(end).sum())
+            row = dict(origination_month=str(cohort), months_on_book=month.ordinal-cohort.ordinal, loans_observed=len(observed), cohort_size=n, report_month=str(month), outstanding_balance=observed.loc[observed.write_off_flag.eq(0),"outstanding_balance"].sum(), cumulative_defaults=count, cumulative_default_rate=count/n)
+            for t in (30,60,90):
+                hits = int(((observed.days_past_due>=t)&observed.write_off_flag.eq(0)).sum())
+                row[f"dpd{t}_loans"] = hits
+                row[f"dpd{t}_rate"] = hits/n
+            rows.append(row)
+    return pd.DataFrame(rows)
 def create_segment_performance_mart(loan_risk_mart):
     dimensions = [
         "loan_product",
@@ -253,20 +267,25 @@ def create_segment_performance_mart(loan_risk_mart):
         "acquisition_channel",
     ]
     rows = []
+    loan_risk_mart = loan_risk_mart.copy()
+    for t in (30,60,90):
+        loan_risk_mart[f"par{t}_exposure"] = loan_risk_mart.ead * loan_risk_mart[f"par{t}_flag"]
     for dim in dimensions:
         grouped = loan_risk_mart.groupby(dim).agg(
             loans=("loan_id", "nunique"),
             total_principal=("principal_amount", "sum"),
-            outstanding_balance=("current_outstanding", "sum"),
+            outstanding_balance=("ead", "sum"),
             avg_interest_rate=("interest_rate", "mean"),
             default_rate=("default_flag", "mean"),
             write_off_rate=("write_off_flag", "mean"),
-            par30_rate=("par30_flag", "mean"),
-            par60_rate=("par60_flag", "mean"),
-            par90_rate=("par90_flag", "mean"),
+            par30_rate=("par30_exposure", "sum"),
+            par60_rate=("par60_exposure", "sum"),
+            par90_rate=("par90_exposure", "sum"),
             expected_credit_loss=("expected_credit_loss", "sum"),
             avg_pd_score=("pd_score", "mean"),
         ).reset_index()
+        for t in (30,60,90):
+            grouped[f"par{t}_rate"] = grouped[f"par{t}_rate"].div(grouped.outstanding_balance.replace(0,np.nan)).fillna(0)
         grouped = grouped.rename(columns={dim: "segment_value"})
         grouped["segment_type"] = dim
         rows.append(grouped)

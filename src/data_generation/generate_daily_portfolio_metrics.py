@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 from src.config import (
     LOANS_FILE,
@@ -16,6 +16,9 @@ def generate_daily_portfolio_metrics() -> pd.DataFrame:
     collections = pd.read_csv(COLLECTIONS_ACTIONS_FILE)
     loans["disbursement_date"] = pd.to_datetime(loans["disbursement_date"])
     loans["closure_date"] = pd.to_datetime(loans["closure_date"], errors="coerce")
+    repayments = repayments.drop_duplicates("repayment_id")
+    loans["default_date"] = pd.to_datetime(loans["default_date"], errors="coerce")
+    loans["write_off_date"] = pd.to_datetime(loans["write_off_date"], errors="coerce")
     repayments["payment_date"] = pd.to_datetime(repayments["payment_date"], errors="coerce")
     snapshots["snapshot_date"] = pd.to_datetime(snapshots["snapshot_date"])
     collections["action_date"] = pd.to_datetime(collections["action_date"], errors="coerce")
@@ -38,19 +41,17 @@ def generate_daily_portfolio_metrics() -> pd.DataFrame:
                 loans["closure_date"].isna()
                 | (loans["closure_date"] > current_date)
             )
-            & (loans["loan_status"] != "Written Off")
+            & (loans["write_off_date"].isna() | (loans["write_off_date"] > current_date))
         )
         active_loans = int(active_mask.sum())
         cumulative_defaults = int(
             loans[
-                (loans["default_flag"] == 1)
-                & (loans["disbursement_date"] <= current_date)
+                (loans["default_date"] <= current_date)
             ].shape[0]
         )
         cumulative_write_offs = int(
             loans[
-                (loans["write_off_flag"] == 1)
-                & (loans["disbursement_date"] <= current_date)
+                (loans["write_off_date"] <= current_date)
             ].shape[0]
         )
         daily_rows.append(
@@ -63,62 +64,35 @@ def generate_daily_portfolio_metrics() -> pd.DataFrame:
         )
     active_df = pd.DataFrame(daily_rows)
     metrics = metrics.merge(active_df, on="metric_date", how="left")
-    snapshot_metrics = snapshots.groupby("snapshot_date").agg(
-        overdue_balance=(
-            "outstanding_balance",
-            lambda x: x[snapshots.loc[x.index, "days_past_due"] > 0].sum(),
-        ),
-        loans_30_dpd=(
-            "days_past_due",
-            lambda x: int((x >= 30).sum()),
-        ),
-        loans_60_dpd=(
-            "days_past_due",
-            lambda x: int((x >= 60).sum()),
-        ),
-        loans_90_dpd=(
-            "days_past_due",
-            lambda x: int((x >= 90).sum()),
-        ),
-        snapshot_outstanding=("outstanding_balance", "sum"),
-    ).reset_index()
-    metrics = metrics.merge(
-        snapshot_metrics,
-        left_on="metric_date",
-        right_on="snapshot_date",
-        how="left",
-    )
-    metrics = metrics.drop(columns=["snapshot_date"])
-    metrics[
-        [
-            "overdue_balance",
-            "loans_30_dpd",
-            "loans_60_dpd",
-            "loans_90_dpd",
-            "snapshot_outstanding",
-        ]
-    ] = metrics[
-        [
-            "overdue_balance",
-            "loans_30_dpd",
-            "loans_60_dpd",
-            "loans_90_dpd",
-            "snapshot_outstanding",
-        ]
-    ].ffill().fillna(0)
-    metrics["portfolio_revenue"] = metrics["repayment_amount"] * 0.18
+    # Exact daily principal and delinquency from the installment ledger, not mixed-date snapshots.
+    dates = date_range.to_numpy(dtype="datetime64[D]")
+    totals = {k: np.zeros(len(dates)) for k in ["overdue_balance","loans_30_dpd","loans_60_dpd","loans_90_dpd","snapshot_outstanding"]}
+    repayments["due_date"] = pd.to_datetime(repayments["due_date"])
+    groups = repayments.groupby("loan_id")
+    for loan in loans.itertuples(index=False):
+        ledger = groups.get_group(loan.loan_id)
+        due = ledger["due_date"].to_numpy(dtype="datetime64[D]")
+        paid = ledger["payment_date"].to_numpy(dtype="datetime64[D]")
+        elapsed = (dates[:,None]-due[None,:]).astype("timedelta64[D]").astype(float)
+        paid_mask = (~np.isnat(paid))[None,:] & (paid[None,:] <= dates[:,None])
+        dpd = np.maximum(0, np.where(~paid_mask, elapsed, 0)).max(axis=1)
+        balance = np.maximum(0, np.round(loan.principal_amount - (paid_mask * ledger["principal_paid"].to_numpy()).sum(axis=1),2))
+        active = dates >= np.datetime64(loan.disbursement_date,"D")
+        if pd.notna(loan.write_off_date): active &= dates < np.datetime64(loan.write_off_date,"D")
+        if pd.notna(loan.closure_date): active &= dates < np.datetime64(loan.closure_date,"D")
+        totals["snapshot_outstanding"] += balance * active
+        totals["overdue_balance"] += balance * active * (dpd>0)
+        for threshold in (30,60,90): totals[f"loans_{threshold}_dpd"] += active * (dpd>=threshold)
+    for k,v in totals.items(): metrics[k] = v
+    metrics["portfolio_revenue"] = metrics["metric_date"].map(repayments.groupby("payment_date")["interest_paid"].sum()).fillna(0)
     metrics["recovery_rate"] = np.where(
         metrics["overdue_balance"] > 0,
         metrics["collection_amount"] / metrics["overdue_balance"],
         0,
     )
     metrics["recovery_rate"] = metrics["recovery_rate"].clip(lower=0, upper=1)
-    metrics["expected_credit_loss"] = (
-        metrics["snapshot_outstanding"] * 0.085
-        + metrics["loans_30_dpd"] * 1200
-        + metrics["loans_60_dpd"] * 2500
-        + metrics["loans_90_dpd"] * 5000
-    )
+    # Temporary illustrative flat portfolio assumption; harmonize across marts in checkpoint 3.
+    metrics["expected_credit_loss"] = metrics["snapshot_outstanding"] * 0.10 * 0.60
     metrics = metrics[
         [
             "metric_date",

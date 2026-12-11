@@ -1,6 +1,7 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 from src.config import PROJECT_ROOT, PROCESSED_DATA_DIR
+from src.analytics.risk_definitions import exposure_par, LGD
 MARTS_DIR = PROJECT_ROOT / "data" / "marts"
 REPORTS_DIR = PROJECT_ROOT / "outputs" / "reports"
 LOAN_RISK_FILE = MARTS_DIR / "mart_loan_risk_base.csv"
@@ -20,6 +21,8 @@ def assign_loss_severity(ecl: float) -> str:
         return "Moderate Loss Exposure"
     return "Low Loss Exposure"
 def assign_strategy_action(row: pd.Series) -> str:
+    if row["ead"] <= 0:
+        return "No immediate action"
     if row["model_risk_band"] == "Critical" and row["days_past_due"] >= 90:
         return "Settlement offer / legal review"
     if row["model_risk_band"] == "Critical" and row["days_past_due"] >= 60:
@@ -40,20 +43,34 @@ def create_credit_risk_strategy_mart() -> pd.DataFrame:
         "model_risk_band",
         "loss_given_default",
         "exposure_at_default",
-        "model_expected_credit_loss",
+        "model_expected_credit_loss", "prediction_source", "target_6m", "horizon_end",
     ]
     mart = loan_risk.merge(
         predictions[pred_cols],
         on="loan_id",
-        how="left",
+        how="left", validate="one_to_one",
     )
-    mart["final_expected_credit_loss"] = mart["model_expected_credit_loss"].fillna(mart["expected_credit_loss"]).round(2)
+    if set(loan_risk.loan_id) != set(predictions.loan_id) or not mart.predicted_default_probability.between(0,1).all():
+        raise ValueError("Missing or invalid model predictions")
+    if not np.allclose(mart.loss_given_default, LGD):
+        raise ValueError("Inconsistent model LGD")
+    aligned = predictions.set_index("loan_id").loc[mart.loan_id]
+    for c in ["current_outstanding", "principal_amount", "default_flag", "write_off_flag"]:
+        if not np.allclose(mart[c], aligned[c], atol=.01, rtol=0):
+            raise ValueError(f"Stale prediction input: {c}; regenerate predictions")
+    if not np.allclose(mart.exposure_at_default, mart.current_outstanding.where(mart.write_off_flag.eq(0),0), atol=.01, rtol=0) and not np.allclose(mart.exposure_at_default,mart.current_outstanding,atol=.01,rtol=0):
+        raise ValueError("Unexpected prediction exposure definition")
+    mart["origination_pd_6m"] = mart.predicted_default_probability
+    mart["exposure_at_default"] = mart.ead
+    mart["model_expected_credit_loss"] = (mart.origination_pd_6m * LGD * mart.ead).round(2)
+    mart["final_expected_credit_loss"] = mart.expected_credit_loss
+    mart["model_ecl_definition"] = "origination_pd_times_current_eligible_exposure_not_current_pd"
     mart["loss_severity_band"] = mart["final_expected_credit_loss"].apply(assign_loss_severity)
     mart["recommended_strategy_action"] = mart.apply(assign_strategy_action, axis=1)
-    mart["portfolio_at_risk_flag"] = np.where(mart["days_past_due"] >= 30, 1, 0)
+    mart["portfolio_at_risk_flag"] = np.where((mart["days_past_due"] >= 30) & (mart.ead > 0), 1, 0)
     mart["high_value_risk_flag"] = np.where(
         (mart["model_risk_band"].isin(["High", "Critical"]))
-        & (mart["current_outstanding"] >= mart["current_outstanding"].quantile(0.75)),
+        & (mart.ead > 0) & (mart.ead >= mart.loc[mart.ead.gt(0),"ead"].quantile(0.75)),
         1,
         0,
     )
@@ -70,13 +87,13 @@ def create_executive_kpis(strategy_mart: pd.DataFrame) -> pd.DataFrame:
     total_ecl = active["final_expected_credit_loss"].sum()
     default_rate = strategy_mart["default_flag"].mean()
     write_off_rate = strategy_mart["write_off_flag"].mean()
-    par30_rate = active["par30_flag"].mean()
-    par60_rate = active["par60_flag"].mean()
-    par90_rate = active["par90_flag"].mean()
+    par30_rate = exposure_par(active, 30)
+    par60_rate = exposure_par(active, 60)
+    par90_rate = exposure_par(active, 90)
     critical_risk_loans = int((active["model_risk_band"] == "Critical").sum())
     high_value_risk_loans = int(active["high_value_risk_flag"].sum())
     executive_recommendation = (
-        "Tighten monitoring on Critical and High risk loans, prioritize high-ECL collections, and use Balanced Risk-Return Policy for new originations."
+        "Monitor current delinquency and high exposure; review policy scenarios separately."
     )
     kpis = pd.DataFrame(
         [
@@ -91,6 +108,10 @@ def create_executive_kpis(strategy_mart: pd.DataFrame) -> pd.DataFrame:
                 "par60_rate": round(par60_rate, 4),
                 "par90_rate": round(par90_rate, 4),
                 "expected_credit_loss": round(total_ecl, 2),
+                "flat_daily_ecl_benchmark": round(float(latest["expected_credit_loss"]),2),
+                "origination_pd_illustrative_ecl": round(active.model_expected_credit_loss.sum(),2),
+                "realized_principal_write_off": round(strategy_mart.realized_principal_write_off.sum(),2),
+                **{f"dpd{t}_loan_rate": round(active[f"par{t}_flag"].mean(),6) if len(active) else 0 for t in (30,60,90)},
                 "latest_collection_amount": round(float(latest["collection_amount"]), 2),
                 "latest_recovery_rate": round(float(latest["recovery_rate"]), 4),
                 "critical_risk_loans": critical_risk_loans,
@@ -103,11 +124,14 @@ def create_executive_kpis(strategy_mart: pd.DataFrame) -> pd.DataFrame:
 def create_risk_alerts(strategy_mart: pd.DataFrame) -> pd.DataFrame:
     active = strategy_mart[strategy_mart["loan_status"].isin(["Active", "Defaulted"])].copy()
     alerts = []
+    if active.empty:
+        return pd.DataFrame(columns=["alert_id","alert_type","severity","alert_message","segment_type","segment_value","loans_impacted","exposure_amount","expected_credit_loss","recommended_action"])
+    active["par30_exposure"] = active.ead * active.par30_flag
     state_alerts = active.groupby("state").agg(
         active_loans=("loan_id", "nunique"),
         outstanding_balance=("current_outstanding", "sum"),
         ecl=("final_expected_credit_loss", "sum"),
-        par30_rate=("par30_flag", "mean"),
+        par30_rate=("par30_exposure", "sum"),
         default_rate=("default_flag", "mean"),
     ).reset_index()
     top_state = state_alerts.sort_values("ecl", ascending=False).head(1).iloc[0]
@@ -116,7 +140,7 @@ def create_risk_alerts(strategy_mart: pd.DataFrame) -> pd.DataFrame:
             "alert_id": "ALERT001",
             "alert_type": "Regional ECL Concentration",
             "severity": "High",
-            "alert_message": f"{top_state['state']} has the highest expected credit loss exposure.",
+            "alert_message": f"{top_state['state']} has the highest illustrative behavioral loss exposure.",
             "segment_type": "state",
             "segment_value": top_state["state"],
             "loans_impacted": int(top_state["active_loans"]),
@@ -129,9 +153,10 @@ def create_risk_alerts(strategy_mart: pd.DataFrame) -> pd.DataFrame:
         active_loans=("loan_id", "nunique"),
         outstanding_balance=("current_outstanding", "sum"),
         ecl=("final_expected_credit_loss", "sum"),
-        par30_rate=("par30_flag", "mean"),
+        par30_rate=("par30_exposure", "sum"),
         default_rate=("default_flag", "mean"),
     ).reset_index()
+    product_alerts["par30_rate"] = product_alerts.par30_rate.div(product_alerts.outstanding_balance.replace(0,np.nan)).fillna(0)
     top_product = product_alerts.sort_values("par30_rate", ascending=False).head(1).iloc[0]
     alerts.append(
         {
@@ -153,7 +178,7 @@ def create_risk_alerts(strategy_mart: pd.DataFrame) -> pd.DataFrame:
             "alert_id": "ALERT003",
             "alert_type": "Critical Risk Loan Pool",
             "severity": "Critical",
-            "alert_message": "Critical model-risk loans require immediate monitoring and collections prioritization.",
+            "alert_message": "Critical origination-risk loans require monitoring; collections only where currently delinquent.",
             "segment_type": "model_risk_band",
             "segment_value": "Critical",
             "loans_impacted": int(len(critical)),
@@ -184,6 +209,13 @@ def main() -> None:
     strategy_mart = create_credit_risk_strategy_mart()
     executive_kpis = create_executive_kpis(strategy_mart)
     risk_alerts = create_risk_alerts(strategy_mart)
+    # Migrate the older prediction export to eligible exposure without changing any PD or risk band.
+    pred = pd.read_csv(MODEL_PREDICTIONS_FILE)
+    aligned = strategy_mart.set_index("loan_id").loc[pred.loan_id]
+    pred["exposure_at_default"] = aligned.ead.to_numpy()
+    pred["model_expected_credit_loss"] = aligned.model_expected_credit_loss.to_numpy()
+    pred["ecl_definition"] = "origination_pd_times_current_eligible_exposure_not_current_pd"
+    pred.to_csv(MODEL_PREDICTIONS_FILE, index=False)
     strategy_mart.to_csv(CREDIT_RISK_STRATEGY_FILE, index=False)
     executive_kpis.to_csv(EXECUTIVE_KPIS_FILE, index=False)
     risk_alerts.to_csv(RISK_ALERTS_FILE, index=False)

@@ -1,5 +1,4 @@
-﻿import random
-from datetime import timedelta
+import random
 import numpy as np
 import pandas as pd
 from src.config import (
@@ -161,7 +160,7 @@ def generate_collections_actions() -> pd.DataFrame:
         for _ in range(attempts):
             current_attempt = loan_attempt_counter.get(loan_id, 0) + 1
             loan_attempt_counter[loan_id] = current_attempt
-            action_date = row["snapshot_date"] - timedelta(days=random.randint(0, 24))
+            action_date = row["snapshot_date"]  # Action uses the observed snapshot state, never a future state.
             channel = choose_channel(bucket)
             action_type = choose_action_type(bucket)
             agent_id = random.choice(AGENTS)
@@ -178,7 +177,7 @@ def generate_collections_actions() -> pd.DataFrame:
                 channel=channel,
                 agent_skill=agent_skill,
             )
-            is_recovered = np.random.random() < rec_prob
+            is_recovered = False  # Contact attempts alone do not establish realized cash.
             recovery_value = recovered_amount(
                 bucket=bucket,
                 outstanding_balance=float(row["outstanding_balance"]),
@@ -205,8 +204,21 @@ def generate_collections_actions() -> pd.DataFrame:
                 }
             )
             action_counter += 1
+    from src.config import REPAYMENT_TRANSACTIONS_FILE
+    payments = pd.read_csv(REPAYMENT_TRANSACTIONS_FILE).drop_duplicates("repayment_id")
+    customers = loans.set_index("loan_id")["customer_id"]
+    # Synthetic attribution: explicitly label late payments made via a collection contact.
+    for row in payments.loc[(payments.payment_status == "Late") & (payments.paid_amount > 0)].to_dict("records"):
+        if random.random() >= 0.25: continue
+        actions.append(dict(action_id=f"ACT{action_counter:09d}", loan_id=row["loan_id"], customer_id=customers[row["loan_id"]],
+            action_date=row["payment_date"], collection_channel="Phone Call", agent_id=random.choice(AGENTS),
+            action_type="Payment Follow-up", promise_to_pay_flag=0, recovered_amount=row["paid_amount"],
+            action_outcome="Paid", contact_attempt_number=0))
+        action_counter += 1
     actions_df = pd.DataFrame(actions)
     if len(actions_df) > 0:
+        actions_df = actions_df.sort_values(["loan_id","action_date","action_id"]).reset_index(drop=True)
+        actions_df["contact_attempt_number"] = actions_df.groupby("loan_id").cumcount()+1
         missing_agent_idx = actions_df.sample(frac=0.003, random_state=RANDOM_SEED + 501).index
         actions_df.loc[missing_agent_idx, "agent_id"] = np.nan
     return actions_df

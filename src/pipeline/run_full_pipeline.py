@@ -1,4 +1,4 @@
-﻿import subprocess
+import subprocess
 import sys
 from datetime import datetime
 PIPELINE_STEPS = [
@@ -16,6 +16,7 @@ PIPELINE_STEPS = [
     ("Create analytics marts", "src.analytics.create_analytics_marts"),
     ("Train default risk model", "src.modeling.train_default_risk_model"),
     ("Create credit risk strategy marts", "src.analytics.create_credit_risk_strategy_marts"),
+    ("Collections and fairness", "src.analytics.collections_policy_fairness"),
 ]
 def run_step(step_name: str, module_name: str) -> None:
     print("=" * 90)
@@ -39,6 +40,7 @@ def main() -> None:
     print("")
     for step_name, module_name in PIPELINE_STEPS:
         run_step(step_name, module_name)
+    run_step("Final acceptance checks", "src.pipeline.final_project_health_check")
     end_time = datetime.now()
     duration = end_time - start_time
     print("=" * 90)

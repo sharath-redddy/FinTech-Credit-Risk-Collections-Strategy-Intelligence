@@ -1,4 +1,4 @@
-﻿import pandas as pd
+import pandas as pd
 from src.config import (
     CUSTOMER_COUNT,
     APPLICATION_COUNT,
@@ -12,6 +12,7 @@ from src.config import (
     CREDIT_POLICY_SIMULATIONS_FILE,
     DAILY_PORTFOLIO_METRICS_FILE,
     PROJECT_ROOT,
+    END_DATE,
 )
 REPORT_DIR = PROJECT_ROOT / "outputs" / "reports"
 QUALITY_SUMMARY_FILE = REPORT_DIR / "raw_data_quality_summary.csv"
@@ -268,6 +269,61 @@ def validate_business_consistency(data: dict, checks: list) -> None:
         invalid_dpd,
         "Days past due should not be negative",
     )
+def validate_event_chronology(data: dict, checks: list) -> None:
+    cutoff = pd.Timestamp(END_DATE)
+    loans = data["loans"]
+    apps = data["loan_applications"]
+    def record(table, name, invalid):
+        count = int(invalid.sum())
+        add_check(checks, table, name, "PASS" if count == 0 else "FAIL", count, "Zero invalid events")
+    approved = apps.loc[apps["approval_status"] == "Approved"]
+    approval = pd.to_datetime(approved["approval_date"], errors="coerce")
+    application = pd.to_datetime(approved["application_date"], errors="coerce")
+    record("loan_applications", "approval_chronology", approval.isna() | application.isna() | (approval < application) | (approval > cutoff))
+    starts = pd.to_datetime(loans["disbursement_date"], errors="coerce")
+    approvals = pd.to_datetime(loans["application_id"].map(approved.drop_duplicates("application_id").set_index("application_id")["approval_date"]), errors="coerce")
+    record("loans", "disbursement_chronology", starts.isna() | approvals.isna() | (starts < approvals) | (starts > cutoff))
+    lookup = loans.drop_duplicates("loan_id").set_index("loan_id")["disbursement_date"]
+    for table, column, optional in [("collections_actions", "action_date", False), ("delinquency_snapshots", "snapshot_date", False), ("repayment_transactions", "payment_date", True)]:
+        frame = data[table]
+        dates = pd.to_datetime(frame[column], errors="coerce")
+        origins = pd.to_datetime(frame["loan_id"].map(lookup), errors="coerce")
+        invalid = origins.isna() | (dates < origins) | (dates > cutoff)
+        invalid |= dates.isna() & (frame[column].notna() if optional else True)
+        record(table, column + "_chronology", invalid)
+
+
+def validate_lifecycle(data, checks):
+    loans = data["loans"].set_index("loan_id")
+    rep = data["repayment_transactions"].drop_duplicates("repayment_id")
+    snaps = data["delinquency_snapshots"].sort_values("snapshot_date").drop_duplicates("loan_id", keep="last").set_index("loan_id").reindex(loans.index)
+    def check(name, invalid):
+        count = int(invalid.sum())
+        add_check(checks, "loans", name, "PASS" if count == 0 else "FAIL", count, "Zero violations")
+    principal_paid = rep.groupby("loan_id")["principal_paid"].sum().reindex(loans.index, fill_value=0)
+    check("principal_reconciliation", (loans.principal_amount - principal_paid - loans.current_outstanding).abs() > .011)
+    for loan_col, snap_col in [("current_outstanding","outstanding_balance"),("days_past_due","days_past_due"),("default_flag","default_flag"),("write_off_flag","write_off_flag")]:
+        check("latest_snapshot_"+loan_col, snaps[snap_col].isna() | ((loans[loan_col]-snaps[snap_col]).abs() > .011))
+    start = pd.to_datetime(loans.disbursement_date)
+    for col, flag in [("default_date","default_flag"),("write_off_date","write_off_flag")]:
+        date = pd.to_datetime(loans[col], errors="coerce")
+        check(col, (date.notna() != loans[flag].eq(1)) | (date < start) | (date > pd.Timestamp(END_DATE)))
+    check("closed_balance", loans.loan_status.eq("Closed") & ((loans.current_outstanding != 0) | loans.closure_date.isna()))
+    check("writeoff_after_default", loans.write_off_flag.eq(1) & (loans.default_flag.ne(1) | (pd.to_datetime(loans.write_off_date) < pd.to_datetime(loans.default_date))))
+    check("payment_allocation", ((rep.principal_paid + rep.interest_paid - rep.paid_amount).abs() > .011) | (rep.principal_paid < 0) | (rep.paid_amount > rep.due_amount + .011))
+    if "collections_actions" in data:
+        actions = data["collections_actions"].copy()
+        actions["action_date"] = pd.to_datetime(actions.action_date).dt.normalize()
+        payment = rep.loc[rep.payment_date.notna()].copy()
+        payment["action_date"] = pd.to_datetime(payment.payment_date).dt.normalize()
+        actual = payment.groupby(["loan_id","action_date"]).paid_amount.sum()
+        recovered = actions.groupby(["loan_id","action_date"]).recovered_amount.sum()
+        check("recovery_cash_reconciliation", (recovered - actual.reindex(recovered.index, fill_value=0)) > .011)
+    dates = pd.to_datetime(rep.payment_date, errors="coerce")
+    check("payment_not_before_due", dates.notna() & (dates < pd.to_datetime(rep.due_date)))
+
+
+
 def create_markdown_report(summary: pd.DataFrame, data: dict) -> str:
     status_counts = summary["status"].value_counts().to_dict()
     report = []
@@ -301,7 +357,9 @@ def create_markdown_report(summary: pd.DataFrame, data: dict) -> str:
     if len(failed) == 0:
         report.append("No failed checks found.")
     else:
-        report.append(failed.to_markdown(index=False))
+        report.append("```text")
+        report.append(failed.to_string(index=False))
+        report.append("```")
     return "\n".join(report)
 def main() -> None:
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -314,6 +372,8 @@ def main() -> None:
     validate_missing_values(data, checks)
     validate_date_ranges(data, checks)
     validate_business_consistency(data, checks)
+    validate_event_chronology(data, checks)
+    validate_lifecycle(data, checks)
     summary = pd.DataFrame(checks)
     summary.to_csv(QUALITY_SUMMARY_FILE, index=False)
     markdown_report = create_markdown_report(summary, data)
@@ -331,5 +391,6 @@ def main() -> None:
         print("No failed checks")
     else:
         print(failed.to_string(index=False))
+        raise SystemExit(1)
 if __name__ == "__main__":
     main()

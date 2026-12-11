@@ -1,6 +1,9 @@
-﻿from pathlib import Path
+from pathlib import Path
 import pandas as pd
 import streamlit as st
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from streamlit_app.input_validation import load_inputs, par
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MARTS_DIR = PROJECT_ROOT / "data" / "marts"
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
@@ -125,31 +128,13 @@ def format_inr(value: float) -> str:
 def format_pct(value: float) -> str:
     if pd.isna(value):
         return "0.0%"
-    return f"{float(value) * 100:.1f}%"
-@st.cache_data
+    return f"{float(value) * 100:.2f}%"
 def load_data():
-    required_files = [
-        STRATEGY_FILE,
-        EXECUTIVE_KPIS_FILE,
-        RISK_ALERTS_FILE,
-        COLLECTIONS_QUEUE_FILE,
-        POLICY_FILE,
-    ]
-    missing = [str(file) for file in required_files if not file.exists()]
-    if missing:
-        return None, missing
-    strategy = pd.read_csv(STRATEGY_FILE)
-    kpis = pd.read_csv(EXECUTIVE_KPIS_FILE)
-    alerts = pd.read_csv(RISK_ALERTS_FILE)
-    collections = pd.read_csv(COLLECTIONS_QUEUE_FILE)
-    policy = pd.read_csv(POLICY_FILE)
-    return {
-        "strategy": strategy,
-        "kpis": kpis,
-        "alerts": alerts,
-        "collections": collections,
-        "policy": policy,
-    }, []
+    paths={"strategy":STRATEGY_FILE,"kpis":EXECUTIVE_KPIS_FILE,"alerts":RISK_ALERTS_FILE,"collections":COLLECTIONS_QUEUE_FILE,"policy":POLICY_FILE,"fairness":MARTS_DIR/"mart_fairness_monitoring.csv","channels":MARTS_DIR/"mart_collections_channel_performance.csv"}
+    try:
+        return load_inputs(paths), []
+    except (ValueError, OSError) as exc:
+        return None, [str(exc)]
 def filter_strategy_data(strategy: pd.DataFrame) -> pd.DataFrame:
     st.sidebar.header("Portfolio Filters")
     loan_products = ["All"] + sorted(strategy["loan_product"].dropna().unique().tolist())
@@ -202,9 +187,9 @@ def show_kpis(filtered: pd.DataFrame):
     outstanding = active["current_outstanding"].sum()
     ecl = active["final_expected_credit_loss"].sum()
     default_rate = filtered["default_flag"].mean() if len(filtered) else 0
-    par30 = active["par30_flag"].mean() if len(active) else 0
-    par60 = active["par60_flag"].mean() if len(active) else 0
-    par90 = active["par90_flag"].mean() if len(active) else 0
+    par30 = par(active, 30)
+    par60 = par(active, 60)
+    par90 = par(active, 90)
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         metric_card("Total Loans", f"{total_loans:,}", "Filtered portfolio")
@@ -213,16 +198,16 @@ def show_kpis(filtered: pd.DataFrame):
     with c3:
         metric_card("Outstanding", format_inr(outstanding), "Current exposure")
     with c4:
-        metric_card("Expected Credit Loss", format_inr(ecl), "Model-based ECL")
+        metric_card("Illustrative ECL", format_inr(ecl), "Behavioral illustrative ECL")
     c5, c6, c7, c8 = st.columns(4)
     with c5:
-        metric_card("Default Rate", format_pct(default_rate), "Historical default flag")
+        metric_card("Default Rate", format_pct(default_rate), "Cumulative observed defaults")
     with c6:
-        metric_card("PAR30", format_pct(par30), "30+ days past due")
+        metric_card("PAR30", format_pct(par30), "30+ days past due · exposure weighted")
     with c7:
-        metric_card("PAR60", format_pct(par60), "60+ days past due")
+        metric_card("PAR60", format_pct(par60), "60+ days past due · exposure weighted")
     with c8:
-        metric_card("PAR90", format_pct(par90), "90+ days past due")
+        metric_card("PAR90", format_pct(par90), "90+ days past due · exposure weighted")
 def show_recommendation(filtered: pd.DataFrame):
     active = filtered[filtered["loan_status"].isin(["Active", "Defaulted"])].copy()
     if len(active) == 0:
@@ -230,7 +215,7 @@ def show_recommendation(filtered: pd.DataFrame):
     else:
         critical_count = int((active["model_risk_band"] == "Critical").sum())
         high_count = int((active["model_risk_band"] == "High").sum())
-        par30_rate = active["par30_flag"].mean()
+        par30_rate = par(active, 30)
         total_ecl = active["final_expected_credit_loss"].sum()
         if critical_count > 0 and par30_rate >= 0.20:
             recommendation = (
@@ -255,7 +240,8 @@ def show_recommendation(filtered: pd.DataFrame):
         unsafe_allow_html=True,
     )
 def show_alerts(alerts: pd.DataFrame):
-    st.subheader("Risk Alerts")
+    st.subheader("Global portfolio risk alerts")
+    st.caption("These alerts are not affected by portfolio filters.")
     for _, row in alerts.iterrows():
         severity = str(row["severity"]).lower()
         if severity == "critical":
@@ -296,7 +282,7 @@ def show_top_risky_loans(filtered: pd.DataFrame):
         top_loans["final_expected_credit_loss"] = top_loans["final_expected_credit_loss"].round(2)
     if "predicted_default_probability" in top_loans.columns:
         top_loans["predicted_default_probability"] = (top_loans["predicted_default_probability"] * 100).round(2)
-    st.dataframe(top_loans, use_container_width=True, hide_index=True)
+    st.dataframe(top_loans, width="stretch", hide_index=True)
 def show_collections_queue(collections: pd.DataFrame, filtered: pd.DataFrame):
     st.subheader("Collections Priority Work Queue")
     valid_loans = set(filtered["loan_id"].unique())
@@ -321,13 +307,14 @@ def show_collections_queue(collections: pd.DataFrame, filtered: pd.DataFrame):
     ]
     available_columns = [col for col in columns if col in queue.columns]
     queue = queue.sort_values("collections_priority_score", ascending=False).head(30)
-    st.dataframe(queue[available_columns], use_container_width=True, hide_index=True)
+    st.dataframe(queue[available_columns], width="stretch", hide_index=True)
 def show_policy_simulator(policy: pd.DataFrame):
     st.subheader("Credit Policy Scenario Simulator")
+    st.caption("Global scenarios. Uncalibrated risk proxies, not observed default rates. Contractual interest less illustrative loss is not net profit.")
     policy_view = policy.copy()
     policy_view["predicted_approval_rate"] = (policy_view["predicted_approval_rate"] * 100).round(2)
     policy_view["predicted_default_rate"] = (policy_view["predicted_default_rate"] * 100).round(2)
-    policy_view["profit_after_expected_loss"] = (
+    policy_view["risk_adjusted_contribution"] = (
         policy_view["projected_revenue"] - policy_view["expected_credit_loss"]
     ).round(2)
     columns = [
@@ -339,18 +326,20 @@ def show_policy_simulator(policy: pd.DataFrame):
         "predicted_default_rate",
         "expected_credit_loss",
         "projected_revenue",
-        "profit_after_expected_loss",
+        "risk_adjusted_contribution",
         "policy_recommendation",
     ]
-    st.dataframe(policy_view[columns], use_container_width=True, hide_index=True)
+    st.dataframe(policy_view[columns].rename(columns={"predicted_default_rate":"Scenario risk proxy (%)","predicted_approval_rate":"Simulated approval (%)","projected_revenue":"Contractual interest","risk_adjusted_contribution":"Illustrative contribution"}), width="stretch", hide_index=True)
     recommended = policy_view[
-        policy_view["policy_recommendation"].str.contains("Recommended", case=False, na=False)
+        policy_view["recommendation_status"].eq("RECOMMENDED") if "recommendation_status" in policy_view else policy_view["policy_recommendation"].str.startswith("Recommended:", na=False)
     ]
     if len(recommended) > 0:
         row = recommended.iloc[0]
         st.success(
-            f"Recommended policy: {row['policy_name']} | Approval Rate: {row['predicted_approval_rate']}% | Default Rate: {row['predicted_default_rate']}%"
+            f"Recommended policy: {row['policy_name']} | Approval Rate: {row['predicted_approval_rate']}% | Risk proxy: {row['predicted_default_rate']}%"
         )
+    else:
+        st.info("No policy meets the illustrative recommendation thresholds.")
 def show_responsible_lending_note():
     st.subheader("Responsible Lending Note")
     st.info(
@@ -361,8 +350,8 @@ def main():
     show_header()
     data, missing = load_data()
     if missing:
-        st.error("Required mart files are missing. Run the project pipeline first:")
-        st.code("python -m src.pipeline.run_full_pipeline")
+        st.error("Missing or invalid analytics inputs. Rebuild the appropriate pipeline stage:")
+        st.code("python -m src.pipeline.run_business_strategy")
         st.write("Missing files:")
         for file in missing:
             st.write(f"- {file}")
@@ -372,14 +361,17 @@ def main():
     collections = data["collections"]
     policy = data["policy"]
     filtered = filter_strategy_data(strategy)
+    st.caption(f"Synthetic portfolio as of {data['kpis'].metric_date.iloc[0]}. Not live lending data. Rebuild marts after changing source data.")
+    if filtered.empty: st.info("No loans match the selected filters.")
     show_kpis(filtered)
     show_recommendation(filtered)
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "Risk Alerts",
             "High-Risk Loans",
             "Collections Queue",
             "Policy Simulator",
+            "Responsible Lending",
         ]
     )
     with tab1:
@@ -391,5 +383,12 @@ def main():
         show_collections_queue(collections, filtered)
     with tab4:
         show_policy_simulator(policy)
+    with tab5:
+        show_responsible_lending_note()
+        st.caption("Global group-level monitoring; intervals do not adjust for repeated borrowers.")
+        st.dataframe(data["fairness"], hide_index=True)
+        st.subheader("Global collections channel activity")
+        st.caption("Synthetic recovery attribution is not causal channel effectiveness.")
+        st.dataframe(data["channels"], hide_index=True)
 if __name__ == "__main__":
     main()

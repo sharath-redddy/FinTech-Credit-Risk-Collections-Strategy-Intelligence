@@ -1,4 +1,4 @@
-﻿import random
+import random
 import numpy as np
 import pandas as pd
 from src.config import (
@@ -109,75 +109,24 @@ def generate_snapshots() -> pd.DataFrame:
     loans = pd.read_csv(LOANS_FILE)
     apps = pd.read_csv(LOAN_APPLICATIONS_FILE)
     customers = pd.read_csv(CUSTOMERS_FILE)
-    app_cols = ["application_id", "loan_product", "risk_band"]
-    cust_cols = ["customer_id", "state", "employment_type"]
-    loans = loans.merge(apps[app_cols], on="application_id", how="left")
-    loans = loans.merge(customers[cust_cols], on="customer_id", how="left")
-    portfolio_end = pd.to_datetime(END_DATE)
+    from src.data_generation.loan_lifecycle import schedule, state_at
+    portfolio_end = pd.Timestamp(END_DATE)
     snapshot_rows = []
-    for _, loan in loans.iterrows():
-        loan_id = loan["loan_id"]
-        customer_id = loan["customer_id"]
-        state = loan["state"]
-        product = loan["loan_product"]
-        disbursement_date = pd.to_datetime(loan["disbursement_date"])
-        closure_date = pd.to_datetime(loan["closure_date"]) if pd.notna(loan["closure_date"]) else portfolio_end
-        final_date = min(closure_date, portfolio_end)
-        snapshot_dates = pd.date_range(
-            start=disbursement_date,
-            end=final_date,
-            freq="ME",
-        )
-        if len(snapshot_dates) == 0:
-            snapshot_dates = pd.DatetimeIndex([final_date])
-        months_count = len(snapshot_dates)
-        principal = float(loan["principal_amount"])
-        final_outstanding = float(loan["current_outstanding"])
-        final_dpd = int(loan["days_past_due"])
-        default_flag_final = int(loan["default_flag"])
-        write_off_flag_final = int(loan["write_off_flag"])
-        dpd_path = base_dpd_path(
-            final_dpd=final_dpd,
-            months_count=months_count,
-            default_flag=default_flag_final,
-            write_off_flag=write_off_flag_final,
-        )
-        outstanding_path = np.linspace(
-            principal,
-            max(final_outstanding, 0),
-            months_count,
-        )
-        previous_bucket = None
-        for idx, snapshot_date in enumerate(snapshot_dates):
-            days_past_due = int(dpd_path[idx])
-            outstanding_balance = float(max(0, outstanding_path[idx] + np.random.normal(0, principal * 0.015)))
-            # Intentional portfolio anomaly: Uttar Pradesh delinquency spike in Oct-Dec 2025.
-            if state == "Uttar Pradesh" and snapshot_date >= pd.Timestamp("2025-10-31") and snapshot_date <= pd.Timestamp("2025-12-31"):
-                if product in ["Personal Loan", "Business Micro-loan"]:
-                    days_past_due = min(days_past_due + random.randint(20, 55), 160)
-                    outstanding_balance = outstanding_balance * np.random.uniform(1.03, 1.12)
-            default_flag = 1 if days_past_due >= 90 or default_flag_final == 1 and idx == months_count - 1 else 0
-            write_off_flag = 1 if write_off_flag_final == 1 and idx == months_count - 1 else 0
-            bucket = get_bucket(days_past_due, default_flag, write_off_flag)
-            roll_stage = get_roll_stage(previous_bucket, bucket)
-            collection_status = get_collection_status(bucket)
-            snapshot_rows.append(
-                {
-                    "snapshot_date": snapshot_date.date(),
-                    "loan_id": loan_id,
-                    "customer_id": customer_id,
-                    "outstanding_balance": round(outstanding_balance, 2),
-                    "days_past_due": days_past_due,
-                    "delinquency_bucket": bucket,
-                    "roll_rate_stage": roll_stage,
-                    "collection_status": collection_status,
-                    "default_flag": int(default_flag),
-                    "write_off_flag": int(write_off_flag),
-                }
-            )
-            previous_bucket = bucket
-    snapshots = pd.DataFrame(snapshot_rows)
-    return snapshots
+    for loan in loans.to_dict("records"):
+        start = pd.Timestamp(loan["disbursement_date"])
+        end = pd.Timestamp(loan["closure_date"]) if pd.notna(loan["closure_date"]) else portfolio_end
+        dates = sorted(set(pd.date_range(start, end, freq="ME")).union([end]))
+        rows = schedule(loan, portfolio_end)
+        previous = None
+        for date in dates:
+            balance, dpd, default, writeoff = state_at(loan, rows, date)
+            bucket = get_bucket(dpd, default, writeoff)
+            snapshot_rows.append(dict(snapshot_date=date.date(), loan_id=loan["loan_id"], customer_id=loan["customer_id"],
+                outstanding_balance=balance, days_past_due=dpd, delinquency_bucket=bucket,
+                roll_rate_stage=get_roll_stage(previous,bucket), collection_status=get_collection_status(bucket),
+                default_flag=default, write_off_flag=writeoff))
+            previous = bucket
+    return pd.DataFrame(snapshot_rows)
 def main() -> None:
     snapshots = generate_snapshots()
     DELINQUENCY_SNAPSHOTS_FILE.parent.mkdir(parents=True, exist_ok=True)

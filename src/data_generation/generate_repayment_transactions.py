@@ -1,4 +1,4 @@
-﻿import random
+import random
 from datetime import timedelta
 import numpy as np
 import pandas as pd
@@ -140,79 +140,16 @@ def generate_repayment_transactions() -> pd.DataFrame:
         )
     loans_df = pd.read_csv(LOANS_FILE)
     portfolio_end_date = pd.to_datetime(END_DATE)
+    from src.data_generation.loan_lifecycle import schedule
     repayments = []
-    repayment_counter = 1
-    for _, loan in loans_df.iterrows():
-        loan_id = loan["loan_id"]
-        disbursement_date = pd.to_datetime(loan["disbursement_date"])
-        tenure_months = int(loan["tenure_months"])
-        emi_amount = float(loan["emi_amount"])
-        loan_status = loan["loan_status"]
-        days_past_due = int(loan["days_past_due"])
-        months_elapsed = month_difference(disbursement_date, portfolio_end_date)
-        installments_due = min(tenure_months, max(1, months_elapsed))
-        if loan_status == "Closed":
-            installments_to_generate = tenure_months
-        elif loan_status in ["Defaulted", "Written Off"]:
-            installments_to_generate = min(
-                tenure_months,
-                max(installments_due, int(tenure_months * np.random.uniform(0.55, 0.95))),
-            )
-        else:
-            installments_to_generate = installments_due
-        installments_to_generate = max(1, int(installments_to_generate))
-        for installment_number in range(1, installments_to_generate + 1):
-            due_date = get_due_date(disbursement_date, installment_number)
-            if due_date > portfolio_end_date:
-                payment_status = "Pending"
-                payment_date = None
-                paid_amount = 0.0
-                days_late = 0
-                payment_method = None
-            else:
-                payment_status = choose_payment_status(
-                    loan_status=loan_status,
-                    days_past_due=days_past_due,
-                    installment_number=installment_number,
-                    total_installments_due=installments_to_generate,
-                )
-                payment_date, paid_amount, days_late, payment_method = generate_payment_details(
-                    payment_status=payment_status,
-                    due_date=due_date,
-                    due_amount=emi_amount,
-                    portfolio_end_date=portfolio_end_date,
-                )
-            repayment_id = f"REPAY{repayment_counter:09d}"
-            repayment_counter += 1
-            repayments.append(
-                {
-                    "repayment_id": repayment_id,
-                    "loan_id": loan_id,
-                    "due_date": due_date.date(),
-                    "payment_date": payment_date.date() if payment_date is not None else None,
-                    "due_amount": round(float(emi_amount), 2),
-                    "paid_amount": round(float(paid_amount), 2),
-                    "payment_status": payment_status,
-                    "days_late": int(days_late),
-                    "payment_method": payment_method,
-                }
-            )
-    repayments_df = pd.DataFrame(repayments)
-    # Add small raw-data quality issues for later validation.
-    # These duplicates are intentional and will be handled in the cleaning stage.
-    duplicate_rows = repayments_df.sample(frac=0.002, random_state=RANDOM_SEED + 401)
-    repayments_df = pd.concat([repayments_df, duplicate_rows], ignore_index=True)
-    missing_method_idx = repayments_df[
-        repayments_df["payment_status"].isin(["Paid", "Late", "Partial"])
-    ].sample(frac=0.004, random_state=RANDOM_SEED + 402).index
-    repayments_df.loc[missing_method_idx, "payment_method"] = np.nan
-    partial_outlier_idx = repayments_df[
-        repayments_df["payment_status"] == "Partial"
-    ].sample(frac=0.003, random_state=RANDOM_SEED + 403).index
-    repayments_df.loc[partial_outlier_idx, "paid_amount"] = (
-        repayments_df.loc[partial_outlier_idx, "due_amount"] * np.random.uniform(1.05, 1.30)
-    ).round(2)
-    return repayments_df
+    for loan in loans_df.to_dict("records"):
+        for row in schedule(loan, portfolio_end_date):
+            if row["due_date"] > portfolio_end_date and any(r["loan_id"] == loan["loan_id"] for r in repayments[-1:]):
+                break
+            row["repayment_id"] = f"REPAY{len(repayments)+1:09d}"
+            repayments.append(row)
+    df = pd.DataFrame(repayments)
+    return pd.concat([df, df.sample(frac=0.002, random_state=RANDOM_SEED+401)], ignore_index=True)
 def main() -> None:
     repayments_df = generate_repayment_transactions()
     REPAYMENT_TRANSACTIONS_FILE.parent.mkdir(parents=True, exist_ok=True)

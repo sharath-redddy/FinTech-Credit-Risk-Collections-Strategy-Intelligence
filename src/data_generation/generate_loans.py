@@ -1,4 +1,4 @@
-﻿import random
+import random
 from datetime import timedelta
 import numpy as np
 import pandas as pd
@@ -139,6 +139,8 @@ def generate_loans() -> pd.DataFrame:
         raise FileNotFoundError(
             f"Missing customers file: {CUSTOMERS_FILE}. Run Step 8 first."
         )
+    random.seed(RANDOM_SEED)
+    np.random.seed(RANDOM_SEED)
     applications_df = pd.read_csv(LOAN_APPLICATIONS_FILE)
     customers_df = pd.read_csv(CUSTOMERS_FILE)
     approved_df = applications_df[
@@ -158,8 +160,10 @@ def generate_loans() -> pd.DataFrame:
             k=1,
         )[0]
         disbursement_date = approval_date + timedelta(days=disbursement_lag_days)
+        if approval_date > portfolio_end_date:
+            raise ValueError("Approval date exceeds observation cutoff; regenerate applications first")
         if disbursement_date > portfolio_end_date:
-            disbursement_date = approval_date
+            disbursement_date = portfolio_end_date
         principal_amount = float(application["approved_amount"])
         interest_rate = float(application["interest_rate_offered"])
         tenure_months = int(application["requested_tenure_months"])
@@ -172,110 +176,21 @@ def generate_loans() -> pd.DataFrame:
         write_off_probability *= PRODUCT_RISK_MULTIPLIER.get(application["loan_product"], 1.0)
         write_off_probability *= STATE_STRESS_MULTIPLIER.get(customer["state"], 1.0)
         write_off_probability = max(0.001, min(write_off_probability, 0.24))
-        has_matured = months_elapsed >= tenure_months
-        default_flag = 0
-        write_off_flag = 0
-        closure_date = None
-        if months_elapsed <= 1:
-            loan_status = "Active"
-            days_past_due = 0
-            current_outstanding = estimate_remaining_balance(
-                principal_amount,
-                interest_rate,
-                tenure_months,
-                months_paid_estimate,
-            )
-        else:
-            became_default = np.random.random() < default_probability
-            if became_default:
-                default_flag = 1
-                days_past_due = random.randint(90, 220)
-                became_write_off = np.random.random() < write_off_probability
-                if became_write_off:
-                    write_off_flag = 1
-                    loan_status = "Written Off"
-                    days_past_due = random.randint(150, 360)
-                    remaining_balance = estimate_remaining_balance(
-                        principal_amount,
-                        interest_rate,
-                        tenure_months,
-                        max(0, months_paid_estimate - random.randint(2, 6)),
-                    )
-                    current_outstanding = round(float(remaining_balance * np.random.uniform(0.65, 1.05)), 2)
-                    closure_date = None
-                else:
-                    loan_status = "Defaulted"
-                    remaining_balance = estimate_remaining_balance(
-                        principal_amount,
-                        interest_rate,
-                        tenure_months,
-                        max(0, months_paid_estimate - random.randint(1, 4)),
-                    )
-                    current_outstanding = round(float(remaining_balance * np.random.uniform(0.75, 1.15)), 2)
-                    closure_date = None
-            elif has_matured:
-                early_or_normal_close_probability = 0.92
-                if np.random.random() < early_or_normal_close_probability:
-                    loan_status = "Closed"
-                    current_outstanding = 0.0
-                    days_past_due = 0
-                    closure_lag_days = random.randint(0, 21)
-                    maturity_date = disbursement_date + pd.DateOffset(months=tenure_months)
-                    closure_date = (maturity_date + timedelta(days=closure_lag_days)).date()
-                    if pd.to_datetime(closure_date) > portfolio_end_date:
-                        closure_date = portfolio_end_date.date()
-                else:
-                    loan_status = "Active"
-                    days_past_due = assign_dpd_for_active_loan(application["risk_band"], default_probability)
-                    current_outstanding = round(float(emi_amount * random.uniform(0.4, 2.2)), 2)
-                    closure_date = None
-            else:
-                loan_status = "Active"
-                days_past_due = assign_dpd_for_active_loan(application["risk_band"], default_probability)
-                base_outstanding = estimate_remaining_balance(
-                    principal_amount,
-                    interest_rate,
-                    tenure_months,
-                    months_paid_estimate,
-                )
-                if days_past_due == 0:
-                    current_outstanding = base_outstanding
-                elif days_past_due <= 30:
-                    current_outstanding = base_outstanding + emi_amount * np.random.uniform(0.3, 1.2)
-                elif days_past_due <= 60:
-                    current_outstanding = base_outstanding + emi_amount * np.random.uniform(1.0, 2.2)
-                else:
-                    current_outstanding = base_outstanding + emi_amount * np.random.uniform(1.8, 3.5)
-                current_outstanding = round(float(max(0, current_outstanding)), 2)
-                closure_date = None
-        loans.append(
-            {
-                "loan_id": loan_id,
-                "application_id": application["application_id"],
-                "customer_id": application["customer_id"],
-                "disbursement_date": disbursement_date.date(),
-                "principal_amount": round(principal_amount, 2),
-                "interest_rate": interest_rate,
-                "tenure_months": tenure_months,
-                "emi_amount": emi_amount,
-                "loan_status": loan_status,
-                "current_outstanding": round(float(current_outstanding), 2),
-                "days_past_due": int(days_past_due),
-                "default_flag": int(default_flag),
-                "write_off_flag": int(write_off_flag),
-                "closure_date": closure_date,
-            }
-        )
+        from src.data_generation.loan_lifecycle import schedule, event_dates, state_at
+        stop = random.randint(1, tenure_months) if np.random.random() < default_probability else 0
+        loan = dict(loan_id=loan_id, application_id=application["application_id"], customer_id=application["customer_id"],
+                    disbursement_date=disbursement_date.date(), principal_amount=round(principal_amount,2),
+                    interest_rate=interest_rate, tenure_months=tenure_months, emi_amount=emi_amount,
+                    simulated_stop_installment=stop, simulated_writeoff=int(np.random.random()<write_off_probability),
+                    simulated_regional_stress=int(customer["state"]=="Uttar Pradesh" and application["loan_product"] in ["Personal Loan","Business Micro-loan"]))
+        rows = schedule(loan, portfolio_end_date)
+        default, writeoff, closure = event_dates(loan, rows, portfolio_end_date)
+        loan.update(default_date=default, write_off_date=writeoff, closure_date=closure)
+        balance, dpd, default_flag, write_off_flag = state_at(loan, rows, portfolio_end_date)
+        loan.update(current_outstanding=balance, days_past_due=dpd, default_flag=default_flag, write_off_flag=write_off_flag,
+                    loan_status="Written Off" if write_off_flag else "Defaulted" if default_flag else "Closed" if closure is not None else "Active")
+        loans.append(loan)
     loans_df = pd.DataFrame(loans)
-    # Add a few realistic raw-data quality issues without breaking primary keys.
-    missing_closure_idx = loans_df[
-        loans_df["loan_status"] == "Closed"
-    ].sample(frac=0.01, random_state=RANDOM_SEED + 301).index
-    loans_df.loc[missing_closure_idx, "closure_date"] = pd.NaT
-    outlier_interest_idx = loans_df.sample(frac=0.001, random_state=RANDOM_SEED + 302).index
-    loans_df.loc[outlier_interest_idx, "interest_rate"] = (
-        loans_df.loc[outlier_interest_idx, "interest_rate"] + np.random.uniform(4, 8)
-    ).round(2)
     return loans_df
 def main() -> None:
     loans_df = generate_loans()

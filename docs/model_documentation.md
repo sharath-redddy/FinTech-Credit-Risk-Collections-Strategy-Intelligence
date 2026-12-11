@@ -1,61 +1,14 @@
-﻿# Model Documentation
-## Model Objective
-The default-risk model estimates the probability that an approved loan will default.
-## Target Variable
-default_flag
-- 1 = Loan defaulted
-- 0 = Loan did not default
-## Model Type
-Random Forest Classifier
-## Why This Model Was Used
-Random Forest was selected because it:
-- Handles nonlinear relationships
-- Works well with mixed numeric and categorical features
-- Provides feature importance
-- Is easier to explain than more complex black-box models
-- Performs well for synthetic portfolio-risk classification
-## Important Features
-The model uses:
-- Credit score
-- Debt-to-income ratio
-- Monthly income
-- Employment type
-- Loan product
-- Risk band
-- Underwriting score
-- Loan amount
-- Interest rate
-- Tenure
-- EMI amount
-- Income band
-- Acquisition channel
-- Purpose category
-- State
-## Evaluation Metrics
-The project reports:
-- ROC-AUC
-- Precision
-- Recall
-- F1-score
-- Confusion matrix
-- Default rate
-Accuracy is not used as the main success metric because default prediction is an imbalanced classification problem.
-## Risk Bands
-Predicted default probabilities are calibrated into percentile-based risk bands:
-- Low
-- Medium
-- High
-- Critical
-Final distribution:
-- Low: approximately 30%
-- Medium: approximately 35%
-- High: approximately 23%
-- Critical: approximately 12%
-## Expected Credit Loss
-Expected Credit Loss is calculated as:
-ECL = Probability of Default × Loss Given Default × Exposure at Default
-## Responsible Use
-This model is built on synthetic data only.
-It should not be used for real lending decisions.
-Sensitive attributes should not be used as direct approval rules.
-The model is designed for portfolio demonstration, risk analytics learning, and recruiter-facing project presentation.
+# Checkpoint 3A — six-month origination PD
+
+Run `python -m src.modeling.train_default_risk_model` after checkpoint 2 data engineering, then `python -m pytest -v`. No old mart is used as training input. The original dashboard-facing prediction columns are retained. Rebuild analytics only after 3B. Do not refresh Power BI yet.
+
+Target: first simulated default within six calendar months of disbursement, inclusive. Cutoff June 30 2026; incomplete horizons excluded even if an early default is observed. The training label is not lifetime default. Customer attributes are static synthetic origination proxies, not verified historical bureau snapshots; generalization to real borrowers is not established. Gender, geography, IDs, event dates, outstanding balance, DPD and simulation controls are excluded from predictors.
+
+Five-fold stratified customer-grouped cross-fitting estimates unseen-borrower performance. Nested three-fold grouped sigmoid calibration uses only outer training records. Temporal training includes only loans whose six-month horizon ends before July 1 2025, testing mature loans originated on/after that date. The intervening loans are excluded from temporal training to avoid label lookahead. Repeat borrowers may appear across temporal train/test, reported explicitly. The temporal calibration uses grouped rather than time-ordered internal folds, all within pre-cutoff training data. Baseline uses training prevalence. Random Forest is retained by prior architectural choice, not selected on test scores. No hyperparameter tuning was performed.
+
+Threshold .10 and probability bands (.05/.10/.20) are illustrative policy choices, not optimized cutoffs. Threshold cost FP + 5*FN is an illustrative relative cost, not rupees. False negatives miss risky loans; false positives may flag safe borrowers. The metrics file refers to temporal RF evaluation; its default_rate is temporal test prevalence. Comparison CSV includes both schemes. Curve CSV stores ROC, precision-recall and calibration coordinates; threshold CSV contains confusion counts; evaluation CSV holds independent predictions. Feature importance uses permutation on temporal test data, not causal explanations.
+
+Portfolio export: mature loans receive customer-grouped cross-fitted predictions; immature loans receive retrospective scores from a model fitted to all mature loans as of June 30 2026. The latter may share borrowers with training and are not independent performance evidence or historical origination-time decisions. The saved model is the calibrated full-matured RF and does not reproduce cross-fitted scores. The production-style model is for demonstration only. Fixed LGD 60% is a scenario assumption, not measured recovery. Current outstanding is the exposure proxy; origination six-month PD multiplied by current exposure is an illustrative hybrid, NOT a forward current PD or accounting ECL. Separate behavioral ECL and realized losses in 3B; do not use these values for live lending.
+
+## Verified Windows evaluation
+See the reference metrics in [verification record](verification_record.md) and current generated `outputs/reports/default_risk_model_comparison.csv`. Checkpoint 3B excludes written-off exposure. The historical instructions in checkpoint notes describe their original application order; use the final run guide for current execution.

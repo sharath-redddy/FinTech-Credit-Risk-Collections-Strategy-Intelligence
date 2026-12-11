@@ -1,4 +1,4 @@
-﻿import random
+import random
 from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
@@ -337,7 +337,7 @@ def generate_loan_applications() -> pd.DataFrame:
             underwriting_score=underwriting_score,
         )
         if approval_status == "Approved":
-            approval_date = (application_date + timedelta(days=approval_lag_days)).date()
+            approval_date = min(application_date + timedelta(days=approval_lag_days), datetime.strptime(END_DATE, "%Y-%m-%d")).date()
         else:
             approval_date = None
         applications.append(

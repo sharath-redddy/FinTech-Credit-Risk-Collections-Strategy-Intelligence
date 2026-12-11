@@ -1,4 +1,4 @@
-﻿import pandas as pd
+import pandas as pd
 from src.config import PROCESSED_DATA_DIR, PROJECT_ROOT
 CORRECTED_SUMMARY_FILE = PROJECT_ROOT / "outputs" / "reports" / "data_cleaning_summary_corrected.csv"
 FILES = {
@@ -13,7 +13,7 @@ FILES = {
 }
 ALLOWED_NULL_COLUMNS = {
     "loan_applications": ["approval_date"],
-    "loans": ["closure_date"],
+    "loans": ["closure_date", "default_date", "write_off_date"],
     "repayment_transactions": ["payment_date"],
 }
 def main() -> None:

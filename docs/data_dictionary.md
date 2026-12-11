@@ -1,4 +1,4 @@
-﻿# Data Dictionary
+# Data Dictionary
 ## Project
 FinTech Credit Risk & Collections Strategy Intelligence
 ## Company
@@ -69,6 +69,8 @@ Approved and disbursed loan-level portfolio information.
 | default_flag | 1 if loan defaulted, otherwise 0 |
 | write_off_flag | 1 if loan written off, otherwise 0 |
 | closure_date | Loan closure date if closed |
+| default_date | First simulated 90 DPD default event, NULL if absent |
+| write_off_date | Write-off event date, NULL if absent |
 Primary key:
 - loan_id
 Foreign keys:
@@ -85,7 +87,10 @@ Installment-level repayment schedule and payment behavior.
 | payment_date | Actual payment date |
 | due_amount | Scheduled installment amount |
 | paid_amount | Actual amount paid |
-| payment_status | Paid, late, partial, missed, or pending |
+| payment_status | Paid, late, missed, or pending |
+| scheduled_principal | Principal due in scheduled installment |
+| principal_paid | Recorded principal cash |
+| interest_paid | Recorded interest cash |
 | days_late | Number of days payment was late |
 | payment_method | Payment channel used |
 Primary key:
@@ -145,9 +150,15 @@ Scenario-level outputs for credit policy threshold changes.
 | maximum_debt_to_income_ratio | Maximum allowed debt-to-income ratio |
 | maximum_loan_to_income_ratio | Maximum allowed requested loan amount divided by monthly income |
 | predicted_approval_rate | Expected approval rate under policy |
-| predicted_default_rate | Expected default rate under policy |
+| predicted_default_rate | Mean uncalibrated scenario risk proxy among simulated approvals |
 | expected_credit_loss | Estimated expected credit loss under policy |
-| projected_revenue | Estimated projected revenue under policy |
+| projected_revenue | Gross contractual amortizing interest |
+| recommendation_status | Structured scenario recommendation |
+| total_applications | All applications evaluated |
+| simulated_approved_count | Number passing policy |
+| simulated_approved_exposure | Requested principal of simulated approvals |
+| risk_adjusted_contribution | Contractual interest minus illustrative ECL, not profit |
+| pd_definition | Risk proxy definition |
 | policy_recommendation | Recommendation based on risk-return trade-off |
 Primary key:
 - simulation_id
@@ -167,8 +178,8 @@ Daily aggregated portfolio health and risk metrics.
 | defaults | Number of defaulted loans |
 | write_offs | Number of written-off loans |
 | recovery_rate | Collection recovered amount divided by overdue balance |
-| expected_credit_loss | Estimated expected credit loss |
-| portfolio_revenue | Estimated interest and fee revenue |
+| expected_credit_loss | Flat benchmark: eligible daily exposure × 0.10 × 0.60 |
+| portfolio_revenue | Received scheduled interest |
 Primary key:
 - metric_date
 ---
@@ -179,3 +190,7 @@ Primary key:
 - Gender is included only for cautious simulated fairness monitoring.
 - The project must clearly state that fairness results are based on simulated data only.
 - Data-quality issues will be intentionally added in raw data but must be tracked and cleaned in later stages.
+
+## Analytics schema
+
+The explicit field/type contract for all 19 warehouse inputs is `src/warehouse/warehouse_schema.json`. See [risk methodology](checkpoint3B_risk_analytics.md) and [business strategy](checkpoint4_business_strategy.md) for analytical grain and metric definitions. Raw-only simulation controls are removed before modeling.

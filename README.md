@@ -34,39 +34,13 @@ This project solves those questions through a complete analytics and business in
 
 ## Business Decision
 
-### Question
+How can CrediSphere balance lending growth with delinquency, exposure and responsible collections?
 
-How should CrediSphere Finance manage loan growth, default risk, expected loss, and collections prioritization across its digital lending portfolio?
-
-### Recommendation
-
-## Balanced Growth With Risk-Weighted Collections
-
-The recommended strategy is to use a Balanced Risk-Return credit policy while prioritizing Critical and High model-risk loans for monitoring and collections.
-
-Key decision logic:
-
-- Use expected credit loss instead of default count alone for risk prioritization.
-- Prioritize Critical and High model-risk loans in collections workflows.
-- Track PAR30 as the earliest signal of portfolio stress.
-- Review product and state-level expected loss concentration.
-- Use policy simulation results to avoid overly aggressive growth.
-- Keep responsible lending checks as governance monitoring signals.
-
-### Recommended operating strategy
-
-1. Use the Balanced Risk-Return Policy for new originations.
-2. Monitor PAR30, PAR60, PAR90, default rate, and expected credit loss at portfolio and segment level.
-3. Prioritize collections outreach using risk score, delinquency bucket, outstanding balance, promise-to-pay history, and expected recoverable value.
-4. Review Critical and High risk loans weekly.
-5. Use state, product, and acquisition channel segmentation to detect concentrated portfolio risk.
-6. Treat fairness and responsible lending signals as monitoring indicators, not direct decision rules.
-
-* * *
+Monitor exposure-weighted PAR and loss concentrations; prioritize overdue eligible loans using a transparent heuristic. Keep high origination-risk loans under separate monitoring rather than automatically contacting them for collection. Eight counterfactual policy scenarios illustrate trade-offs; none satisfied every illustrative recommendation threshold in the verified run. No scenario is endorsed for live lending.
 
 ## Power BI Dashboard
 
-The completed Power BI dashboard is included in the repository.
+The original five-page Power BI report is preserved in the local project bundle. Its updated CSV connections, DAX and interactive behavior must be verified in Power BI Desktop. The PBIX is excluded from source control by default; see the separate report artifact and [refresh guide](docs/checkpoint5_dashboard_warehouse.md).
 
 Open the dashboard here:
 
@@ -96,47 +70,34 @@ The Power BI dashboard includes:
 - Credit policy scenario comparison
 - Approval rate versus default rate trade-off visual
 - Projected revenue versus expected credit loss comparison
-- Responsible lending note for governance context
+- Responsible lending metrics and global collections channel summaries for governance context
 
 * * *
 
-## Key Risk Results
+## Verified Windows results
 
-| Metric | Result |
+Synthetic reporting cutoff: June 30, 2026. The following reference results were obtained during checkpoints 2–5 on Python 3.13.14. They are historical execution evidence, not guarantees for every environment.
+
+| Metric | Reference result |
 |---|---:|
-| Total Customers | 25,000 |
-| Loan Applications | 35,000 |
-| Approved Loans | 21,693 |
-| Repayment Transactions | 114,226 raw / 113,998 clean |
-| Delinquency Snapshots | 129,726 |
-| Collections Actions | 75,578 |
-| Daily Portfolio Metrics | 912 |
-| Default Rate | Approximately 12% |
-| Model ROC-AUC | 0.7885 |
-| Model Recall | 0.6610 |
-| Final Strategy Mart | 21,693 rows / 56 columns |
-| Risk Alerts | 4 |
-| Power BI Pages | 5 |
+| Customers / applications | 25,000 / 35,000 |
+| Originated loans | 21,693 |
+| Clean repayments / snapshots / collection actions | 103,944 / 131,263 / 40,828 |
+| Clean records across eight tables | 358,638 |
+| Eligible outstanding principal | ₹1,138,434,848.60 |
+| Active plus defaulted loans | 14,896 |
+| Cumulative default / write-off rate | 5.73% / 0.22% |
+| Exposure-weighted PAR30 / PAR60 / PAR90 | 11.27% / 6.96% / 5.30% |
+| Behavioral illustrative ECL | ₹154,805,168.28 |
+| Origination-PD illustrative ECL | ₹24,205,730.44 |
+| Flat daily loss benchmark | ₹68,306,090.92 |
+| Realized principal write-offs | ₹2,211,483.32 |
+| Comparable monthly transitions | 103,113 |
+| Collections work queue | 4,046 |
+| Raw quality checks | 91 PASS, 6 WARN, 0 FAIL |
+| Automated tests / warehouse input contracts | 26 passed / 19 validated |
 
-* * *
-
-## Project Scale
-
-| Area | Volume |
-|---|---:|
-| Customers | 25,000 |
-| Loan Applications | 35,000 |
-| Approved Loans | 21,693 |
-| Raw Repayment Transactions | 114,226 |
-| Clean Repayment Transactions | 113,998 |
-| Delinquency Snapshots | 129,726 |
-| Collections Actions | 75,578 |
-| Policy Simulation Scenarios | 8 |
-| Daily Portfolio Records | 912 |
-| Analytics Marts | 9 |
-| Final Dashboard Pages | 5 |
-
-* * *
+The six raw warnings reflect intentional duplicates and missing fields. Cleaned-data checks reported zero problematic NULLs. Final clean-checkout execution and external dashboard reconciliation must still be confirmed. See [verification record](docs/verification_record.md).
 
 ## What This Project Demonstrates
 
@@ -176,7 +137,7 @@ The Power BI dashboard includes:
     Default-Risk Machine Learning Model
             |
             v
-    Expected Credit Loss + Risk Band Calibration
+    Illustrative Loss Metrics + Fixed Probability Bands
             |
             v
     Strategy Marts + Executive KPIs + Risk Alerts
@@ -197,7 +158,7 @@ The Power BI dashboard includes:
 | customers | Customer demographic, employment, income, credit score, and acquisition-channel data |
 | loan_applications | Application-level approval, rejection, underwriting, product, and requested amount data |
 | loans | Approved loan portfolio with principal, interest rate, EMI, DPD, default, and write-off flags |
-| repayment_transactions | Installment-level due dates, payment dates, paid amounts, late payments, partial payments, and missed payments |
+| repayment_transactions | Installment-level due dates, payment dates, paid amounts, late payments and missed payments |
 | delinquency_snapshots | Monthly loan-level delinquency status, bucket movement, and outstanding balance |
 | collections_actions | Collection attempts, channels, agents, promise-to-pay flags, outcomes, and recovered amounts |
 | credit_policy_simulations | Approval-policy scenario outputs with approval rate, default rate, ECL, and revenue |
@@ -226,18 +187,17 @@ The Power BI dashboard includes:
 
 | Metric | Definition |
 |---|---|
-| Default Rate | Percentage of loans with default flag equal to 1 |
-| Write-Off Rate | Percentage of loans written off |
-| PAR30 | Percentage of active loans 30+ days past due |
-| PAR60 | Percentage of active loans 60+ days past due |
-| PAR90 | Percentage of active loans 90+ days past due |
-| Probability of Default | Model-estimated probability that a loan will default |
-| Expected Credit Loss | Probability of Default × Loss Given Default × Exposure at Default |
-| Model Risk Band | Calibrated Low, Medium, High, or Critical risk group based on predicted default probability |
-| Collections Priority Score | Ranking score combining risk, exposure, delinquency, contact history, and recoverability |
-| Expected Recoverable Value | Estimated recoverable value from prioritized collections action |
+| Default / write-off rate | Cumulative event counts divided by all originated loans |
+| PAR30/60/90 | Eligible outstanding principal at or above DPD threshold divided by all eligible outstanding principal |
+| Origination PD | Probability of first simulated default within six calendar months of disbursement |
+| Behavioral risk | Current heuristic risk proxy; not calibrated future PD |
+| EAD proxy | Outstanding principal on active/defaulted loans; zero on closed/written-off loans |
+| Illustrative ECL | Risk multiplier × fixed 60% LGD × eligible exposure |
+| Collections priority | Bounded heuristic combining DPD, exposure and behavioral risk |
+| Vintage | Fixed original cohort denominator; cumulative defaults through each eligible reporting month |
+| Roll rate | Conditional transitions between consecutive calendar month-end snapshots |
 
-* * *
+See [risk methodology](docs/checkpoint3B_risk_analytics.md) for full definitions.
 
 ## Analytics Marts
 
@@ -246,7 +206,7 @@ The analytics layer produces the following marts:
 | Mart | Purpose |
 |---|---|
 | mart_loan_risk_base | Base loan-level risk and delinquency mart |
-| mart_default_risk_predictions | Model probability of default and calibrated risk bands |
+| mart_default_risk_predictions | Origination PD and fixed probability bands |
 | mart_credit_risk_strategy | Final strategy-ready loan risk and expected loss mart |
 | mart_executive_kpis | One-row executive KPI summary |
 | mart_risk_alerts | Business-friendly risk alerts and recommendations |
@@ -254,6 +214,8 @@ The analytics layer produces the following marts:
 | mart_roll_rate_monthly | Monthly delinquency transition matrix |
 | mart_vintage_analysis | Vintage performance by origination cohort |
 | mart_segment_performance | Segment-level portfolio risk and performance summary |
+| mart_fairness_monitoring | Descriptive group-level monitoring |
+| mart_collections_channel_performance | Synthetic contact and recovery attribution |
 
 The final marts are saved in:
 
@@ -263,111 +225,27 @@ The final marts are saved in:
 
 ## Machine Learning Model
 
-A Random Forest classifier was trained to predict loan default risk using borrower, application, and loan-level features.
+The six-month target excludes incomplete observation windows. Of 21,693 loans, 10,927 are mature (675 positive labels) and 10,766 are censored. Only 13 allowlisted origination features enter the model. Five-fold borrower-grouped evaluation has zero customer overlap; separate temporal evaluation uses 2,180 earlier mature training loans and 6,065 later test loans, with labels observable before the training cutoff. Nested grouped sigmoid calibration is fitted within training splits.
 
-### Model Objective
+| Model | Grouped ROC-AUC | Temporal ROC-AUC | Temporal average precision | Temporal recall | Temporal Brier |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 0.4999 | 0.5000 | 0.0613 | 0.0000 | 0.05758 |
+| Logistic Regression | 0.7976 | 0.7868 | 0.2266 | 0.5323 | 0.05261 |
+| Random Forest | 0.7900 | 0.7865 | 0.2362 | 0.5565 | 0.05283 |
 
-Predict the probability that an approved loan will default.
-
-### Target Variable
-
-    default_flag
-
-### Model Performance
-
-| Metric | Score |
-|---|---:|
-| ROC-AUC | 0.7885 |
-| Accuracy | 0.7585 |
-| Precision | 0.2824 |
-| Recall | 0.6610 |
-| F1 Score | 0.3958 |
-| Default Rate | 0.1196 |
-
-For default-risk use cases, recall and ROC-AUC are more useful than accuracy alone because the business needs to identify risky borrowers before losses occur.
-
-### Risk Band Calibration
-
-Predicted probabilities are calibrated into portfolio risk bands:
-
-| Risk Band | Approximate Share |
-|---|---:|
-| Low | 30% |
-| Medium | 35% |
-| High | 23% |
-| Critical | 12% |
-
-* * *
+Random Forest is the preselected primary architecture, not the winner of a test-set optimization. At illustrative threshold 0.10, temporal confusion counts are TN 4,745, FP 948, FN 165, TP 207. Fixed risk bands use 5%, 10% and 20% cutoffs. Mature loans receive grouped out-of-fold predictions; immature loans receive retrospective scores, not independent historical predictions. Static customer attributes are synthetic origination proxies. See [model documentation](docs/model_documentation.md).
 
 ## Expected Credit Loss Framework
 
-Expected Credit Loss is calculated as:
-
-    Expected Credit Loss = Probability of Default × Loss Given Default × Exposure at Default
-
-This allows the business to prioritize loans and segments by estimated financial exposure rather than only by borrower count or default count.
-
-The strategy mart uses ECL to support:
-
-- Critical risk monitoring
-- Collections prioritization
-- Segment-level exposure analysis
-- Policy comparison
-- Executive reporting
-
-* * *
+Behavioral illustrative ECL, origination-PD illustrative ECL, flat daily benchmark and realized principal write-offs are separate, non-additive measures. The common loss formula uses a fixed 60% LGD and eligible outstanding principal. The behavioral proxy has no validated prediction horizon; origination PD multiplied by current exposure is a hybrid illustration, not a current conditional PD. These calculations are not accounting-standard ECL or measured recovery forecasts.
 
 ## Collections Strategy
 
-The project creates a collections priority work queue using:
-
-- Predicted probability of default
-- Current outstanding balance
-- Days past due
-- Delinquency bucket
-- Model risk band
-- Promise-to-pay history
-- Contact attempt history
-- Expected recoverable value
-
-### Recommended Actions
-
-The collections strategy generates recommended next actions such as:
-
-- Digital reminder
-- Priority phone call
-- Escalated collections follow-up
-- Settlement offer
-- Legal review
-
-This converts the dashboard from passive reporting into operational decision support for collections teams.
-
-* * *
+For overdue active/defaulted loans, priority = 40 × min(DPD/180,1) + 35 × min(exposure/200000,1) + 25 × behavioral proxy, bounded to 0–100. Recovery illustration is exposure × (1−LGD), capped at exposure. All contact history is cutoff-limited. Sensitivity analysis retained 95–96 of the top 100 under alternative weights. All simulated positive recovery attribution is to phone follow-up, not evidence of channel effectiveness.
 
 ## Credit Policy Simulator
 
-The policy simulator compares lending strategies using:
-
-- Minimum credit score
-- Maximum debt-to-income ratio
-- Maximum loan-to-income ratio
-- Predicted approval rate
-- Predicted default rate
-- Expected credit loss
-- Projected revenue
-- Policy recommendation
-
-### Policy Decision Use Case
-
-The simulator helps answer:
-
-- What happens if underwriting becomes stricter?
-- What happens if the lender expands aggressively?
-- Which policy offers the best risk-return balance?
-- How much revenue is gained or lost under each scenario?
-- How much expected loss is created under each scenario?
-
-* * *
+Each of eight policies approves all applicants passing its credit score, DTI and loan-to-monthly-income rules at full requested exposure. Observed rejected applicants are not assigned invented observed outcomes. Approval coverage uses all applications; scenario risk is an uncalibrated proxy averaged over simulated approvals. Gross contractual interest assumes full amortizing repayment; contribution subtracts illustrative ECL, not funding, operating or other costs. It is not profit. No policy satisfied all recommendation thresholds in the reference run. See [business methodology](docs/checkpoint4_business_strategy.md).
 
 ## BigQuery Warehouse Design
 
@@ -380,7 +258,7 @@ The project includes SQL scripts for a BigQuery-style warehouse.
 | credit_risk_raw | Clean CSV uploads from local processed data |
 | credit_risk_staging | Typed staging views |
 | credit_risk_clean | Clean analytical warehouse views |
-| credit_risk_marts | SQL-based marts for BI analysis |
+| credit_risk_marts | Published Python marts plus independently calculated SQL portfolio KPIs |
 
 ### SQL Scripts
 
@@ -398,7 +276,7 @@ BigQuery setup guide:
 
 Upload command format:
 
-    python -m src.warehouse.load_processed_data_to_bigquery --project-id YOUR_GCP_PROJECT_ID --location US
+    python -m src.warehouse.load_processed_data_to_bigquery --project-id YOUR_GCP_PROJECT_ID --location US --execute-sql
 
 * * *
 
@@ -418,7 +296,7 @@ The app includes:
 - Top high-risk loans
 - Collections priority queue
 - Policy simulator
-- Responsible lending note
+- Responsible lending metrics and global collections channel summaries
 
 App file:
 
@@ -500,108 +378,32 @@ App file:
 
 ## Run Locally
 
-### 1. Create a virtual environment
+From the repository root on Windows (Python 3.13.14):
 
-    python -m venv .venv
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m pip check
+python -m src.pipeline.run_full_pipeline
+python -m streamlit run streamlit_app/app.py
+```
 
-### 2. Activate the virtual environment
-
-    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-    .\.venv\Scripts\Activate.ps1
-
-### 3. Install dependencies
-
-    pip install -r requirements.txt
-
-### 4. Run the full project pipeline
-
-    python -m src.pipeline.run_full_pipeline
-
-This regenerates:
-
-- Raw datasets
-- Validation reports
-- Clean processed datasets
-- Analytics marts
-- Default-risk model
-- Strategy marts
-
-### 5. Launch the Streamlit app
-
-    streamlit run streamlit_app/app.py
-
-### 6. Open the Power BI dashboard
-
-    powerbi\CrediSphere_Credit_Risk_Dashboard.pbix
-
-* * *
+The full pipeline regenerates all synthetic data, model and marts, then runs the local acceptance gate including pytest. It overwrites generated local artifacts: use a separate verification copy to preserve reference outputs. To check existing outputs without retraining, run `python -m src.pipeline.final_project_health_check`. See [run guide](docs/run_guide.md).
 
 ## Data Quality Controls
 
-The project includes Python validation checks for:
+Fail-fast raw validation, cleaned lifecycle reconciliation, unique identifiers, linked records, date rules, financial reconciliation, warehouse contracts and automated analytics/model tests. Test failures terminate the final pipeline. `outputs/reports/final_acceptance.json` is emitted only after the local acceptance gate passes.
 
-- Duplicate records
-- Missing values
-- Primary key uniqueness
-- Foreign key consistency
-- Date range validity
-- Approved application to loan consistency
-- Repayment transaction quality
-- Delinquency snapshot coverage
-- Collections action integrity
-- Analytics mart completeness
-- Model metric availability
-- Strategy mart completeness
+## Source control and deliverables
 
-Final health check result:
+Commit source, SQL, tests, dependency requirements and documentation. Generated CSVs, model binaries, report outputs and local environment files are ignored by default and regenerated locally. Keep the original PBIX and a refreshed copy separately; only publish an explicitly reviewed report artifact. Never commit cloud credentials. A GitHub ZIP is not a Git checkout; clone the existing remote and copy reviewed source changes into the clone before committing, rather than initializing an unrelated history.
 
-    ALL NON-POWER-BI PROJECT CHECKS PASSED
+## Current project status
 
-* * *
-
-## Final Deliverables Included
-
-This repository includes:
-
-- Source code
-- Synthetic raw data
-- Cleaned processed data
-- Analytics marts
-- Validation reports
-- Model metrics
-- Trained default-risk model
-- Streamlit strategy assistant
-- BigQuery SQL scripts
-- Completed Power BI dashboard file
-- Documentation and career materials
-
-* * *
-
-## Current Project Status
-
-Completed:
-
-- Project setup
-- Data generation
-- Data validation
-- Data cleaning
-- Analytics marts
-- Default-risk model
-- Expected credit loss logic
-- Collections prioritization
-- Credit policy simulator
-- BigQuery SQL scripts
-- BigQuery upload helper
-- Streamlit strategy assistant
-- Power BI executive dashboard
-- Documentation
-- GitHub upload
-
-Pending:
-
-- None
-
-* * *
+- Checkpoints 2–4: local execution and integration tests verified.
+- Checkpoint 5: 26 tests and 19 warehouse inputs verified; Streamlit startup and headline KPIs verified.
+- Checkpoint 6: source consolidation and compilation; full clean-build acceptance, final theme rendering, all tab/filter checks, live BigQuery SQL, Power BI refresh and GitHub publication remain pending until executed and confirmed.
 
 ## Responsible Lending Note
 
