@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from src.analytics.risk_definitions import eligible_exposure, exposure_par
 from src.analytics.create_analytics_marts import create_roll_rate_mart, create_vintage_mart, dpd_bucket
-from src.config import PROJECT_ROOT
+from src.config import PROJECT_ROOT, END_DATE
 
 def test_exposure_weighted_par():
     f=pd.DataFrame({'current_outstanding':[100,900,500,0], 'loan_status':['Active','Defaulted','Written Off','Closed'],'days_past_due':[0,90,200,0]})
@@ -45,7 +45,11 @@ def test_exported_risk_marts():
     assert np.isclose(m.realized_principal_write_off.sum(),k.realized_principal_write_off,atol=.01,rtol=0)
     for t in (30,60,90): assert abs(exposure_par(m,t)-k[f'par{t}_rate'])<=.00005+1e-10
     assert k.par30_rate>=k.par60_rate>=k.par90_rate
-    assert m.target_6m.isna().eq(m.prediction_source.eq('retrospective_full_matured_model')).all()
+    mature = pd.to_datetime(m.horizon_end) <= pd.Timestamp(END_DATE)
+    assert mature.eq(m.prediction_source.eq('retrospective_customer_grouped_oof')).all()
+    assert (~mature).eq(m.prediction_source.eq('retrospective_full_mature_cohort_model')).all()
+    assert m.loc[mature, 'target_6m'].notna().all()
+    assert m.loc[~mature, 'target_6m'].dropna().eq(1).all()
     r=pd.read_csv(p/'mart_roll_rate_monthly.csv')
     assert np.allclose(r.groupby(['snapshot_month','previous_bucket']).roll_rate.sum(),1)
     v=pd.read_csv(p/'mart_vintage_analysis.csv')
