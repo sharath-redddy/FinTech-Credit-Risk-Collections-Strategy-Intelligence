@@ -25,3 +25,18 @@ def test_feature_allowlist():
 def test_policy_bands():
     assert assign_model_risk_band(np.array([0,.05,.10,.20,1])).tolist()==['Low','Medium','High','Critical','Critical']
     assert 0<LGD<1
+
+
+def test_recent_known_default_retained():
+    d = make_target(pd.DataFrame({'disbursement_date':['2026-04-01']*2,'default_date':['2026-05-01',None]}))
+    assert not d.matured.any()
+    assert d.target_observed.tolist() == [True, False]
+    assert d.target_6m.iloc[0] == 1
+    assert pd.isna(d.target_6m.iloc[1])
+
+
+def test_label_partition():
+    d = load_data()
+    assert d.target_observed.eq(d.target_6m.notna()).all()
+    assert d.loc[d.matured, 'target_6m'].notna().all()
+    assert d.loc[~d.matured, 'target_6m'].dropna().eq(1).all()

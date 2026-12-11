@@ -1,6 +1,6 @@
 import numpy as np
 import pandas as pd
-from src.config import PROJECT_ROOT, PROCESSED_DATA_DIR
+from src.config import PROJECT_ROOT, PROCESSED_DATA_DIR, END_DATE
 from src.analytics.collections_policy_fairness import priority_score, sensitivity, wilson, channel_performance
 from src.data_generation.generate_credit_policy_simulations import simulate_policies
 
@@ -36,8 +36,9 @@ def test_business_exports():
     assert q.expected_recoverable_value.between(0,q.current_outstanding).all()
     assert np.allclose(q.collections_priority_score,priority_score(q))
     assert f.application_count.sum()==len(pd.read_csv(PROCESSED_DATA_DIR/'loan_applications_clean.csv'))
-    assert f.matured_count.sum()==s.target_6m.notna().sum()
-    assert f.default_6m_count.sum()==s.target_6m.sum()
+    mature = pd.to_datetime(s.horizon_end) <= pd.Timestamp(END_DATE)
+    assert f.matured_count.sum()==mature.sum()
+    assert f.default_6m_count.sum()==s.loc[mature, 'target_6m'].sum()
     assert f.originated_count.sum()==len(s)
     assert np.isclose(c.recovered_amount.sum(),pd.read_csv(PROCESSED_DATA_DIR/'collections_actions_clean.csv').recovered_amount.sum())
     assert np.allclose(p.predicted_approval_rate,p.simulated_approved_count/p.total_applications,atol=.00005)

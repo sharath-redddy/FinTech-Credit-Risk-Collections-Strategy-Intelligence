@@ -1,5 +1,7 @@
 # Checkpoint 3A — six-month origination PD
 
+Historical checkpoint record: the current target definition retains observed early defaults. See [current model documentation](model_documentation.md) for the corrected labeling and prediction interpretation.
+
 Run `python -m src.modeling.train_default_risk_model` after checkpoint 2 data engineering, then `python -m pytest -v`. No old mart is used as training input. The original dashboard-facing prediction columns are retained. Rebuild analytics only after 3B. Do not refresh Power BI yet.
 
 Target: first simulated default within six calendar months of disbursement, inclusive. Cutoff June 30 2026; incomplete horizons excluded even if an early default is observed. The training label is not lifetime default. Customer attributes are static synthetic origination proxies, not verified historical bureau snapshots; generalization to real borrowers is not established. Gender, geography, IDs, event dates, outstanding balance, DPD and simulation controls are excluded from predictors.
