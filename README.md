@@ -124,30 +124,25 @@ The six raw warnings reflect intentional duplicates and missing fields. Cleaned-
 
 ## Architecture
 
-    Synthetic FinTech Lending Data Generation
-            |
-            v
-    Raw CSV Data + Python Validation
-            |
-            v
-    Cleaned Processed Data
-            |
-            v
-    Risk, Delinquency, Collections, and Policy Analytics Marts
-            |
-            v
-    Default-Risk Machine Learning Model
-            |
-            v
-    Illustrative Loss Metrics + Fixed Probability Bands
-            |
-            v
-    Strategy Marts + Executive KPIs + Risk Alerts
-            |
-            +------------------------------------------+
-            |                                          |
-            v                                          v
-    Power BI Executive Dashboard        Streamlit Strategy Assistant
+```mermaid
+flowchart TD
+    A[Synthetic lending data] --> B[Raw CSV validation]
+    B --> C[Cleaned lifecycle tables]
+    C --> D[Risk and delinquency marts]
+    C --> E[Six-month origination PD model]
+    E --> F[Strategy and illustrative loss marts]
+    D --> F
+    F --> G[Executive KPIs and collections]
+    C --> H[BigQuery staging and clean views]
+    F --> I[BigQuery published marts]
+    H --> J[Independent SQL portfolio KPIs]
+    G --> K[Power BI dashboard]
+    G --> L[Streamlit decision assistant]
+    J --> M[SQL reconciliation]
+    I --> M
+```
+
+The Python pipeline is the primary analytics implementation. BigQuery publishes its marts and independently calculates portfolio KPIs for reconciliation.
 
 * * *
 
@@ -403,11 +398,13 @@ Commit source, SQL, tests, dependency requirements and documentation. Generated 
 
 ## Current project status
 
+**Clean-checkout verification passed:** [GitHub Actions run #3](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48800807216) on commit `17c9101` completed the full Python pipeline and acceptance tests. The owner subsequently reported successful Streamlit tab/filter checks and published an updated Power BI report in commit `27837cb`. The screenshots demonstrate rendered pages; DAX calculations and latest cloud reconciliation are not independently certified.
+
 The target-label correction, retrospective score terminology and associated fairness/test changes require fresh pipeline execution. Historical metrics above are not new acceptance evidence. CI is configured to regenerate local outputs from checkout; cloud execution and Desktop refresh are separate checks.
 
 - Checkpoints 2–4: local execution and integration tests verified.
 - Checkpoint 5: 26 tests and 19 warehouse inputs verified; Streamlit startup and headline KPIs verified.
-- Checkpoint 6: source consolidation and compilation; full clean-build acceptance, final theme rendering, all tab/filter checks, live BigQuery SQL, Power BI refresh and GitHub publication remain pending until executed and confirmed.
+- Final integration: clean-checkout acceptance passed on commit 17c9101; updated PBIX is published and Streamlit interactions are owner-verified. Latest BigQuery reconciliation and independent Power BI measure review remain outstanding.
 
 ## Responsible Lending Note
 
