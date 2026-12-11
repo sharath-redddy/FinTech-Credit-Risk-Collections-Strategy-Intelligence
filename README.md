@@ -2,6 +2,8 @@
 
 ## Enterprise Credit Risk Analytics | Python, SQL, BigQuery, Machine Learning, Streamlit & Power BI
 
+[![CrediSphere CI](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/workflows/ci.yml)
+
 * * *
 
 ## Project Overview
@@ -40,7 +42,7 @@ Monitor exposure-weighted PAR and loss concentrations; prioritize overdue eligib
 
 ## Power BI Dashboard
 
-The original five-page Power BI report is preserved in the local project bundle. Its updated CSV connections, DAX and interactive behavior must be verified in Power BI Desktop. The PBIX is excluded from source control by default; see the separate report artifact and [refresh guide](docs/checkpoint5_dashboard_warehouse.md).
+The original five-page Power BI report is preserved in the local project bundle. Its updated CSV connections, DAX and interactive behavior must be verified in Power BI Desktop. The PBIX is ignored except for the explicitly permitted report path below; permission to track it does not certify refresh or publication. See [refresh guide](docs/checkpoint5_dashboard_warehouse.md).
 
 Open the dashboard here:
 
@@ -74,7 +76,7 @@ The Power BI dashboard includes:
 
 * * *
 
-## Verified Windows results
+## Historical verified Windows results (before target-label correction)
 
 Synthetic reporting cutoff: June 30, 2026. The following reference results were obtained during checkpoints 2–5 on Python 3.13.14. They are historical execution evidence, not guarantees for every environment.
 
@@ -225,7 +227,7 @@ The final marts are saved in:
 
 ## Machine Learning Model
 
-The six-month target excludes incomplete observation windows. Of 21,693 loans, 10,927 are mature (675 positive labels) and 10,766 are censored. Only 13 allowlisted origination features enter the model. Five-fold borrower-grouped evaluation has zero customer overlap; separate temporal evaluation uses 2,180 earlier mature training loans and 6,065 later test loans, with labels observable before the training cutoff. Nested grouped sigmoid calibration is fitted within training splits.
+The six-month target retains known defaults within the horizon, even for immature loans; only unknown outcomes are censored. Binary model training and fixed-horizon group comparisons use fully mature cohorts to avoid selectively including recent positive outcomes. Historical reference cohort: 21,693 loans, 10,927 mature (675 positive labels); the remaining 10,766 were immature, not necessarily censored under the corrected definition. Regenerate the validation manifest for current counts. Only 13 allowlisted origination features enter the model. Five-fold borrower-grouped evaluation has zero customer overlap; separate temporal evaluation uses 2,180 earlier mature training loans and 6,065 later test loans, with labels observable before the training cutoff. Nested grouped sigmoid calibration is fitted within training splits.
 
 | Model | Grouped ROC-AUC | Temporal ROC-AUC | Temporal average precision | Temporal recall | Temporal Brier |
 |---|---:|---:|---:|---:|---:|
@@ -233,7 +235,7 @@ The six-month target excludes incomplete observation windows. Of 21,693 loans, 1
 | Logistic Regression | 0.7976 | 0.7868 | 0.2266 | 0.5323 | 0.05261 |
 | Random Forest | 0.7900 | 0.7865 | 0.2362 | 0.5565 | 0.05283 |
 
-Random Forest is the preselected primary architecture, not the winner of a test-set optimization. At illustrative threshold 0.10, temporal confusion counts are TN 4,745, FP 948, FN 165, TP 207. Fixed risk bands use 5%, 10% and 20% cutoffs. Mature loans receive grouped out-of-fold predictions; immature loans receive retrospective scores, not independent historical predictions. Static customer attributes are synthetic origination proxies. See [model documentation](docs/model_documentation.md).
+Random Forest is the preselected primary architecture, not the winner of a test-set optimization. At illustrative threshold 0.10, temporal confusion counts are TN 4,745, FP 948, FN 165, TP 207. Fixed risk bands use 5%, 10% and 20% cutoffs. Mature loans receive retrospective borrower-grouped cross-fitted estimates; immature loans receive retrospective full-mature-cohort scores. Neither is a historical origination-time prediction. Grouping prevents borrower overlap but not training on later loans; out-of-time evaluation is the primary chronological assessment. Static customer attributes are synthetic origination proxies. See [model documentation](docs/model_documentation.md).
 
 ## Expected Credit Loss Framework
 
@@ -397,9 +399,11 @@ Fail-fast raw validation, cleaned lifecycle reconciliation, unique identifiers, 
 
 ## Source control and deliverables
 
-Commit source, SQL, tests, dependency requirements and documentation. Generated CSVs, model binaries, report outputs and local environment files are ignored by default and regenerated locally. Keep the original PBIX and a refreshed copy separately; only publish an explicitly reviewed report artifact. Never commit cloud credentials. A GitHub ZIP is not a Git checkout; clone the existing remote and copy reviewed source changes into the clone before committing, rather than initializing an unrelated history.
+Commit source, SQL, tests, dependency requirements and documentation. Generated CSVs, model binaries, report outputs and local environment files are ignored by default and regenerated locally. Keep the original PBIX and a refreshed copy separately; only the explicitly permitted dashboard path may be published after review. Never commit cloud credentials. A GitHub ZIP is not a Git checkout; clone the existing remote and copy reviewed source changes into the clone before committing, rather than initializing an unrelated history.
 
 ## Current project status
+
+The target-label correction, retrospective score terminology and associated fairness/test changes require fresh pipeline execution. Historical metrics above are not new acceptance evidence. CI is configured to regenerate local outputs from checkout; cloud execution and Desktop refresh are separate checks.
 
 - Checkpoints 2–4: local execution and integration tests verified.
 - Checkpoint 5: 26 tests and 19 warehouse inputs verified; Streamlit startup and headline KPIs verified.
