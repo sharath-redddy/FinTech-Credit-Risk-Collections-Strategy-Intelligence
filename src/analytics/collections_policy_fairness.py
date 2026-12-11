@@ -42,7 +42,7 @@ def fairness(customers,apps,strategy):
     for group,g in a.groupby('gender',dropna=False):
         approved=g[g.approval_status.eq('Approved')]
         m=strategy[strategy.gender.eq(group)]
-        mature=m[m.target_6m.notna()]
+        mature=m[pd.to_datetime(m.horizon_end) <= pd.Timestamp(END_DATE)]
         k=int(mature.target_6m.sum()); n=len(mature)
         lo,hi=wilson(len(approved),len(g)); dl,dh=wilson(k,n)
         rows.append(dict(group_attribute='gender',group_value=group,application_count=len(g),approved_count=len(approved),approval_rate=len(approved)/len(g),approval_ci_lower=lo,approval_ci_upper=hi,originated_count=len(m),matured_count=n,default_6m_count=k,default_6m_rate=k/n if n else np.nan,default_ci_lower=dl,default_ci_upper=dh,average_approved_amount=approved.approved_amount.mean(),average_approved_interest_rate=approved.interest_rate_offered.mean(),mean_origination_pd_matured_oof=mature.origination_pd_6m.mean(),high_critical_risk_count=int(m.model_risk_band.isin(['High','Critical']).sum())))
