@@ -37,7 +37,9 @@ def make_target(df):
         raise ValueError('Invalid default dates')
     df['horizon_end'] = df.disbursement_date + pd.DateOffset(months=6)
     df['matured'] = df.horizon_end <= CUTOFF
-    df['target_6m'] = (df.default_date.notna() & (df.default_date <= df.horizon_end)).astype('Int64').where(df.matured)
+    known_default = df.default_date.notna() & (df.default_date <= df.horizon_end)
+    df['target_observed'] = df.matured | known_default
+    df['target_6m'] = known_default.astype('Int64').where(df.target_observed)
     return df
 
 def load_data():
@@ -88,6 +90,9 @@ def assign_model_risk_band(p):
 
 def train_model():
     df = load_data(); m = df.loc[df.matured].reset_index(drop=True)
+    # Keep complete cohorts for fixed-horizon classification to avoid selecting recent positives.
+    early_defaults = int((~df.matured & df.target_6m.eq(1).fillna(False)).sum())
+    censored = int(df.target_6m.isna().sum())
     splits = grouped_splits(m); tr,te = temporal_split(m)
     y = m.target_6m.astype(int).to_numpy(); names=['Baseline','Logistic Regression','Random Forest']
     rows=[]; evals=[]; curves=[]; thresholds=[]; oof={}; temporal_models={}
@@ -110,8 +115,8 @@ def train_model():
     # RF is preselected for compatibility; evaluation is not used to tune it.
     name='Random Forest'; production=fit_model(name,m)
     prob=production.predict_proba(df[FEATURES])[:,1]
-    source=np.full(len(df),'retrospective_full_matured_model',dtype=object)
-    prob[df.matured.to_numpy()]=oof[name];source[df.matured.to_numpy()]='customer_grouped_oof'
+    source=np.full(len(df),'retrospective_full_mature_cohort_model',dtype=object)
+    prob[df.matured.to_numpy()]=oof[name];source[df.matured.to_numpy()]='retrospective_customer_grouped_oof'
     pred=df[['loan_id','customer_id','state','employment_type','loan_product','risk_band','principal_amount','current_outstanding','default_flag','write_off_flag','disbursement_date','horizon_end','target_6m']].copy()
     pred['prediction_source']=source;pred['predicted_default_probability']=prob
     pred['model_risk_band']=assign_model_risk_band(prob);pred['loss_given_default']=LGD
@@ -124,13 +129,13 @@ def train_model():
     pd.DataFrame(curves).to_csv(REPORTS_DIR/'default_risk_curves.csv',index=False)
     pd.DataFrame(thresholds).to_csv(REPORTS_DIR/'default_risk_threshold_analysis.csv',index=False)
     primary=comparison.query("model == 'Random Forest' and validation == 'out_of_time'").iloc[0].to_dict()
-    metrics={ 'rows_total':len(df),'matured_rows':len(m),'censored_rows':len(df)-len(m),'train_rows':len(tr),'test_rows':len(te),**{k:v for k,v in primary.items() if k not in ['model','validation','test_rows']}}
+    metrics={ 'rows_total':len(df),'matured_rows':len(m),'censored_rows':censored,'known_early_default_rows':early_defaults,'known_target_rows':int(df.target_observed.sum()),'train_rows':len(tr),'test_rows':len(te),**{k:v for k,v in primary.items() if k not in ['model','validation','test_rows']}}
     pd.DataFrame(metrics.items(),columns=['metric','value']).to_csv(REPORTS_DIR/'default_risk_model_metrics.csv',index=False)
     importance=permutation_importance(temporal_models[name],m.iloc[te][FEATURES],y[te],scoring='roc_auc',n_repeats=3,random_state=42,n_jobs=1)
     pd.DataFrame({'feature':FEATURES,'importance':importance.importances_mean,'std':importance.importances_std}).sort_values('importance',ascending=False).to_csv(REPORTS_DIR/'default_risk_feature_importance.csv',index=False)
     pred.to_csv(MARTS_DIR/'mart_default_risk_predictions.csv',index=False)
     joblib.dump(production,MODELS_DIR/'default_risk_model.pkl')
-    manifest=dict(cutoff=str(CUTOFF.date()),temporal_split=str(TIME_SPLIT.date()),horizon_months=6,features=FEATURES,lgd=LGD,threshold=THRESHOLD,grouped_folds=5,temporal_train_rows=len(tr),temporal_test_rows=len(te),temporal_customer_overlap=len(set(m.iloc[tr].customer_id)&set(m.iloc[te].customer_id)),matured_rows=len(m),censored_rows=len(df)-len(m))
+    manifest=dict(cutoff=str(CUTOFF.date()),temporal_split=str(TIME_SPLIT.date()),horizon_months=6,features=FEATURES,lgd=LGD,threshold=THRESHOLD,grouped_folds=5,temporal_train_rows=len(tr),temporal_test_rows=len(te),temporal_customer_overlap=len(set(m.iloc[tr].customer_id)&set(m.iloc[te].customer_id)),matured_rows=len(m),censored_rows=censored,known_early_default_rows=early_defaults,known_target_rows=int(df.target_observed.sum()),prediction_interpretation='retrospective_not_origination_time')
     (REPORTS_DIR/'default_risk_validation_manifest.json').write_text(json.dumps(manifest,indent=2))
     print(comparison.to_string(index=False));print(json.dumps(manifest,indent=2))
 
