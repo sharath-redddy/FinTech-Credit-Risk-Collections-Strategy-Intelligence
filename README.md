@@ -123,7 +123,7 @@ Synthetic reporting cutoff: June 30, 2026. The following reference results were 
 | Raw quality checks | 91 PASS, 6 WARN, 0 FAIL |
 | Automated tests / warehouse input contracts | 26 passed / 19 validated |
 
-The six raw warnings reflect intentional duplicates and missing fields. Cleaned-data checks reported zero problematic NULLs. Clean-checkout execution subsequently passed in GitHub Actions; latest external warehouse reconciliation remains pending. See [verification record](docs/verification_record.md).
+The six raw warnings reflect intentional duplicates and missing fields. Cleaned-data checks reported zero problematic NULLs. Clean-checkout execution subsequently passed in GitHub Actions; the owner subsequently supplied successful live BigQuery reconciliation output. See [verification record](docs/verification_record.md).
 
 ## What This Project Demonstrates
 
@@ -274,7 +274,7 @@ The project includes SQL scripts for a BigQuery warehouse.
 
 ![Historical BigQuery query execution](docs/images/bigquery-historical-query.webp)
 
-Historical execution evidence: the screenshot shows a successful portfolio KPI query and the four warehouse datasets. It does not establish reconciliation after the latest regeneration.
+Historical execution evidence: the screenshot shows a successful portfolio KPI query and the four warehouse datasets. The screenshot predates the final upload; subsequent owner-supplied terminal output confirms all 19 tables loaded and all five SQL scripts completed, including validation assertions.
 
 ### BigQuery Layers
 
@@ -430,15 +430,17 @@ Commit source, SQL, tests, dependency requirements and documentation. Generated 
 
 ## Current project status
 
-**Clean-checkout verification passed:** [GitHub Actions run #3](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48800807216) on commit `17c9101` completed the full Python pipeline and acceptance tests. The owner subsequently reported successful Streamlit tab/filter checks and published an updated Power BI report in commit `27837cb`. The screenshots demonstrate rendered pages; DAX calculations and latest cloud reconciliation are not independently certified.
+**Clean-checkout verification passed:** [GitHub Actions run #3](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48800807216) on commit `17c9101` completed the full Python pipeline and acceptance tests. The owner subsequently reported successful Streamlit tab/filter checks and published an updated Power BI report in commit `27837cb`. The screenshots demonstrate rendered pages; DAX calculations are not independently certified. Latest cloud reconciliation is supported by owner-supplied execution logs.
 
 The target-label correction, retrospective score terminology and associated fairness/test changes passed clean-checkout execution in CI. Historical metrics above are not new acceptance evidence. CI is configured to regenerate local outputs from checkout; cloud execution and Desktop refresh are separate checks.
 
 - Checkpoints 2–4: local execution and integration tests verified.
 - Checkpoint 5: 26 tests and 19 warehouse inputs verified; Streamlit startup and headline KPIs verified.
-- Final integration: clean-checkout acceptance passed on commit 17c9101; updated PBIX is published and Streamlit interactions are owner-verified. Latest BigQuery reconciliation and independent Power BI measure review remain outstanding.
+- Final integration: clean-checkout acceptance passed on commit 17c9101; updated PBIX is published and Streamlit interactions are owner-verified. Live BigQuery reconciliation passed per owner-supplied logs; independent Power BI measure review remains outstanding.
 
 The updated Power BI commit `27837cb` also passed [GitHub Actions run #4](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48806685835). Seven screenshots were published in commit `d268c0d`.
+
+The owner confirmed the final BigQuery upload of 19 tables and execution of five SQL scripts on December 11, 2026. The validation script checks loan uniqueness, ECL, recovery bounds, Python/SQL KPI parity and roll-rate row sums. [CI run #8](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48810703867) passed on commit `7e5628d`.
 
 ## Responsible Lending Note
 
