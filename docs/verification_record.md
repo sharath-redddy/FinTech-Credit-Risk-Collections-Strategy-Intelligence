@@ -11,5 +11,7 @@ Final consolidation compilation passed; the original assistant-environment clean
 - Commit `17c9101`: [GitHub Actions run #3](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48800807216) passed dependency installation, compilation, full clean-checkout pipeline, acceptance tests and report publication.
 - Streamlit: the owner supplied a rendered overview with matching headline KPIs and reported all tabs and filters working after local regeneration. Full local terminal acceptance output was not supplied.
 - Power BI: updated PBIX published in commit `27837cb`; five screenshots show updated reporting labels. Independent DAX/relationship and refresh verification is not established by static screenshots.
-- BigQuery: an earlier successful SQL portfolio KPI query and four datasets were shown; current regenerated mart upload and SQL assertion reconciliation remain pending.
+- BigQuery: the owner supplied final live execution logs on December 11, 2026: 19/19 regenerated tables loaded with verified row counts; 5/5 SQL scripts completed, including assertions for unique strategy loans, ECL reconciliation, recovery bounds, Python/SQL KPI parity and roll-rate row sums. This is owner-supplied execution evidence, not independent cloud access.
 - Historical reference model metrics above are not a fresh measurement after the correction.
+
+- Commit `7e5628d`: [CI run #8](https://github.com/sharath-redddy/FinTech-Credit-Risk-Collections-Strategy-Intelligence/actions/runs/48810703867) passed after screenshot and README publication.
